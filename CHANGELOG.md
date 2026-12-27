@@ -5,6 +5,50 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to incremental patch versioning (`v0.0.x`).
 
+## [v0.0.49]
+
+A maintenance release: pull request checks, repository cleanup, and
+documentation. No library code changes — validation behaves exactly as in
+v0.0.48.
+
+### Advance notice: v0.0.50 changes behavior
+
+v0.0.50 will reject some input that v0.0.49 accepts. No exported API is removed
+or changes signature, but validation results change in four places:
+
+- **Strict mode covers form bodies.** With `Setting{Strict: true}`, `LoadFormHttp` will lead to rejection of undeclared keys in the request body (urlencoded values, multipart values, and multipart file parts) with the same `'x' is not allowed key` error as JSON. Today they are silently ignored. URL query keys such as `utm_source` will not cause rejection. To keep accepting an extra body key, declare it — e.g. `SetRule("csrf_token", Any().Nullable())`.
+- **`Email()` rejects clearly broken addresses.** An address must have exactly one `@`, a non-empty local part, no whitespace inside, and a domain that contains a dot and has no empty label. Values like `@b.c`, `a b@c.d`, `a@.b`, `a@b.`, and `a@b..c` pass today and will fail. Plus tags, unicode, subdomains, and surrounding whitespace (which a trim manipulator can remove) keep passing; this is still not RFC validation.
+- **`List(Any())` requires a list.** Non-list values pass today and will be rejected. Container `WithMin`/`WithMax` and `ListRules.Unique`, currently ignored on `List(Any())`, will apply. Element contents stay completely free, including `null` and mixed types, and plain `Any()` is unchanged.
+- **`LoadJsonHttp` rejects trailing data.** Anything other than whitespace after the first JSON value will return `ErrInvalidJsonFormat`; today it is ignored. This also applies to `ValidateJSON`. An empty body, a literal `null`, and trailing whitespace or newlines behave as before.
+
+To stay on the current behavior, pin v0.0.49 in `go.mod`:
+
+```
+require github.com/Rhyanz46/go-map-validator v0.0.49
+```
+
+`go get -u` (and `go get -u=patch`) would move past the pin, because v0.0.50 is a
+patch release. When updating other dependencies, name the version explicitly:
+`go get -u ./... github.com/Rhyanz46/go-map-validator@v0.0.49`.
+
+### Fixed
+
+- **README and `llms-full.txt` match v0.0.48 behavior.** These corrections landed after v0.0.48 was tagged:
+  - `LoadFormHttp` does coerce scalar values to numbers and booleans; the README claimed there was no automatic parsing. Compound rules are rejected with `ErrUnsupportType`.
+  - JSON integers beyond 2^53 are preserved as `int64`, and integer rules reject fractional values.
+  - `Min`/`Max` scope covers list item counts, `ListObject`, and chained format rules.
+  - Documented `List(NestedObject(item))`, conditional rules on undeclared dependency fields (forms must declare them), multipart files in `Bind()`, and deterministic error order.
+  - A missing nullable `Bool` is reported as a null field, not `false` (`llms-full.txt`).
+
+### Internal
+
+- New `.github/workflows/test.yml` runs `go build`, `go vet`, and `go test -race` on pull requests to `main` and `dev` with Go 1.20. Tests previously ran only after a PR was merged. The release workflow (`go.yml`) is unchanged.
+- `cover.out` is no longer tracked in git; `.gitignore` already covered it.
+
+### Migration notes
+
+- No code changes required to upgrade from v0.0.48. Read the advance notice above before moving to v0.0.50.
+
 ## [v0.0.48]
 
 A bug-fix release fixing 13 defects found by a probe-based audit: silent

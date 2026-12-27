@@ -110,12 +110,12 @@ func (r Rules) WithRequiredWithout(fields ...string) Rules // required when thes
 - `Null: false` (default) — field is required. `nil` / missing raises `"we need '<field>' field"`.
 - `Null: true` (`.Nullable()`) — field may be absent. Behavior:
   - `IfNull` set + `NilIfNull: false` (default) → returns `IfNull` value
-  - `IfNull` not set → returns `nil` (or `false` if `Type: reflect.Bool`)
+  - `IfNull` not set → returns `nil` (a missing nullable `Bool` is reported as a null field, not `false`)
   - `NilIfNull: true` → returns `nil` regardless of `IfNull`
 
 ### Integer family coercion
 
-JSON numbers decode as `float64`. When rules expect any integer kind (`reflect.Int`, `Int8`..`Int64`, `Uint`..`Uint64`, `Float32`, `Float64`), the validator accepts the incoming `float64` from JSON. No manual conversion needed.
+JSON numbers decode as `float64` within float64's exact range; integer literals beyond 2^53 are preserved as `int64` end-to-end, so large IDs never lose precision. When rules expect any integer kind (`reflect.Int`, `Int8`..`Int64`, `Uint`..`Uint64`, `Float32`, `Float64`), the validator accepts whole numbers from JSON and rejects fractional values (`2.5` fails an `Int()` rule). No manual conversion needed.
 
 Example: rule `Int()` accepts JSON `"port": 80` (float64 under the hood) as valid int.
 
@@ -368,7 +368,7 @@ Use cases: normalize cross-field input, convert multipart form strings to number
 
 - `ErrNoRules` — returned from `Load*` when no rules were set.
 - `ErrInvalidJsonFormat` — returned from `LoadJsonHttp` when body isn't valid JSON.
-- `ErrUnsupportType` — returned from `LoadFormHttp` when a rule's Type is not `string`, `int`, or `bool` (form values are strings).
+- `ErrUnsupportType` — returned from `LoadFormHttp` for compound rules (`Object`, `ListObject`, `List`, `AnonymousObject`) and any `Type` other than string, bool, or a numeric kind.
 
 Validation errors are regular `error` values with human-readable text. Current behavior returns the first encountered error; multi-error aggregation is on the roadmap.
 
@@ -380,10 +380,10 @@ Empty rules returned `ErrNoRules` at `Load*` time, not at `SetRules` time. (`Set
 
 ## Behavior Contracts (AI must know)
 
-1. **JSON numbers are always float64** at decoding time. Integer-family rules tolerate this — no manual conversion.
-2. **`LoadFormHttp` values are strings.** Rule `Int` / `Bool` with form data needs a manipulator or extension to parse — no built-in coercion.
+1. **JSON numbers decode as `float64`**, except integers beyond 2^53, which stay `int64`. Integer-family rules accept both — no manual conversion.
+2. **`LoadFormHttp` coerces scalar values.** Numeric and boolean strings are parsed for `Int` / `Float64` / `Bool` rules; unparseable values fail the type check.
 3. **Email validation is lenient** (checks `@` and `.`), not RFC-compliant. Use regex for stricter rules.
-4. **Field iteration order is non-deterministic** (Go map iteration). Don't depend on error-field ordering.
+4. **Error order is deterministic.** Rule keys are validated in sorted order, and strict-mode unknown-key errors are reported first.
 5. **Rules are safe to share** (since v0.0.41) — package-level vars, reused across handlers and goroutines. No per-call mutable state.
 6. **Bind uses `json.Marshal` then `json.Unmarshal`** — struct tags must match rule keys (via `json:"..."`).
 7. **`ValidateJSON` and 5-step pipeline produce identical results** for the same rules + input. `ValidateJSON` is composition, not a separate engine.
