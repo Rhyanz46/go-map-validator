@@ -337,7 +337,7 @@ SetRule("events", map_validator.List(map_validator.Any()).WithMax(100)) // a lis
 
 ### Whitelist behavior is consistent across all nesting levels
 
-The strip applies at every nesting depth. A field at level 3 (e.g. `items[].metadata.leaked_field`) without a corresponding rule is dropped just like a top-level field. This keeps mass-assignment protection consistent across deep request shapes. One exception: a `NestedObject` whose rules group has no rules at all keeps every key, so declare at least one rule in it.
+The strip applies at every nesting depth. A field at level 3 (e.g. `items[].metadata.leaked_field`) without a corresponding rule is dropped just like a top-level field. This keeps mass-assignment protection consistent across deep request shapes.
 
 ## Unique and Conditional Required
 

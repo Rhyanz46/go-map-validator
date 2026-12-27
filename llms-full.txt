@@ -294,7 +294,7 @@ req, _ := map_validator.ValidateJSON[Req](r, rules)
 
 **For AI agents**: always check that every field in the target struct (with its JSON tag) has a corresponding `SetRule(...)`. If the field is a slice → `List(elem)`. If heterogeneous → `Any()` or `Any().Nullable()`. If unsure whether the user wants the field bound at all → ASK.
 
-This applies at **every nesting depth**, not only top-level. A field at level 3 (`items[].metadata.X`) without its rule is also stripped. One exception: a `NestedObject` whose rules group has no rules at all keeps every key, so declare at least one rule in it.
+This applies at **every nesting depth**, not only top-level. A field at level 3 (`items[].metadata.X`) without its rule is also stripped.
 
 ---
 
