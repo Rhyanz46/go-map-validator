@@ -480,7 +480,7 @@ Strict mode only sees what `net/http` parses: it does not notice undeclared keys
 ## Notes & Caveats
 
 - JSON numbers decode as `float64` within float64's exact range; integer literals beyond 2^53 are preserved as `int64`, up to the `int64` range. Integer rules accept whole numbers and reject fractional values.
-- `LoadFormHttp` auto-coerces scalar values: numbers become `float64` (integers beyond 2^53 stay `int64`), booleans become `bool`; unparseable values stay strings and fail the declared type check. Compound rules (`Object`, `ListObject`, `List`) are rejected with `ErrUnsupportType`, and file fields bind through `Bind()` as `FileRequest`.
+- `LoadFormHttp` auto-coerces scalar values: numbers become `float64` (integers beyond 2^53 stay `int64`), booleans become `bool`; unparseable values stay strings and fail the declared type check. Compound rules (`Object`, `ListObject`, `List`) are rejected with `ErrUnsupportType`, and file fields bind through `Bind()` as `FileRequest`. `LoadJsonHttp` rejects any value sent for a `File` rule, because JSON cannot carry a file.
 - Email validation only rejects clearly broken addresses: it requires exactly one `@`, a non-empty local part, no whitespace inside, and a domain that contains a dot and has no empty label. It is not full RFC compliance. Surrounding whitespace passes and stays in the value; remove it with a trim manipulator.
 - Error reporting returns the first encountered error (no multi-error aggregation with field paths yet). Evaluation order is deterministic: rule keys are validated in sorted order and strict-mode unknown-key errors are reported first.
 - Custom messages are not yet available for some errors; see the notes under [Custom Messages](#custom-messages).
