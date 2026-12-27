@@ -209,7 +209,29 @@ func (state *dataState) LoadFormHttp(r *http.Request) (*finalOperation, error) {
 	}, nil
 }
 
+// RunValidate validates the loaded data and stops at the first error.
 func (state *finalOperation) RunValidate() (*ExtraOperationData, error) {
+	return state.run(nil)
+}
+
+// RunValidateAll is RunValidate, except that it goes on after an error and
+// returns all of them as a *ValidationErrors. It stops after maxErrors errors;
+// zero or less means DefaultMaxErrors.
+//
+// Manipulators and unique checks (UniqueFrom) are skipped once a value fails
+// validation, so fixing those errors can bring up new ones. Errors that do not
+// belong to a value, such as an extension hook error, are returned as they are.
+func (state *finalOperation) RunValidateAll(maxErrors int) (*ExtraOperationData, error) {
+	errs := newErrorCollector(maxErrors)
+	extraData, err := state.run(errs)
+	if err == errLimitReached {
+		err = errs.err()
+	}
+	return extraData, err
+}
+
+// run validates the data. A nil collector means: stop at the first error.
+func (state *finalOperation) run(errs *errorCollector) (*ExtraOperationData, error) {
 	initChain := newChainer().SetKey(chainKey)
 	if state == nil || state.data == nil {
 		return nil, errors.New("no data to Validate because last progress is error")
@@ -223,8 +245,9 @@ func (state *finalOperation) RunValidate() (*ExtraOperationData, error) {
 		}
 	}
 	topState := newWrapperRunState()
+	topState.errs = errs
 	if state.rules.getSetting().Strict {
-		if err := checkStrictKeys(state.rules, state.data); err != nil {
+		if err := checkStrictKeys(state.rules, state.data, topState); err != nil {
 			return nil, err
 		}
 	}
@@ -241,20 +264,14 @@ func (state *finalOperation) RunValidate() (*ExtraOperationData, error) {
 		}
 	}
 
-	chainRes := initChain.GetResult()
-	err := chainRes.RunManipulator()
-	if err != nil {
+	if err := finishChain(initChain, errs); err != nil {
+		return nil, err
+	}
+	if err := errs.err(); err != nil {
 		return nil, err
 	}
 
-	chainRes.RunUniqueChecker()
-	for _, err = range chainRes.GetErrors() {
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	manipulatedData := chainRes.ToMap()
+	manipulatedData := initChain.GetResult().ToMap()
 	extraData := &ExtraOperationData{
 		rules:        state.rules,
 		loadedFrom:   &state.loadedFrom,

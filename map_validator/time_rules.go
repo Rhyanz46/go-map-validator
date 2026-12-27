@@ -37,7 +37,7 @@ func (state *Rules) dateOnly() bool {
 func checkTimeRule(validator Rules, field string) error {
 	if !validator.isTimeRule() {
 		if validator.MinTime != nil || validator.MaxTime != nil {
-			return buildErrorMessage(field, "has an invalid rule: MinTime/MaxTime need Date, DateTime or UnixTime")
+			return buildErrorMessage(CodeInvalidRule, field, "has an invalid rule: MinTime/MaxTime need Date, DateTime or UnixTime")
 		}
 		return nil
 	}
@@ -50,7 +50,7 @@ func checkTimeRule(validator Rules, field string) error {
 		}
 	}
 	if min != nil || max != nil {
-		return buildErrorMessage(field, "has an invalid rule: use MinTime/MaxTime instead of Min/Max for dates")
+		return buildErrorMessage(CodeInvalidRule, field, "has an invalid rule: use MinTime/MaxTime instead of Min/Max for dates")
 	}
 	return nil
 }
@@ -65,40 +65,40 @@ func validateTimeValue(data interface{}, validator Rules, dataFrom loadFromType,
 			if !validator.Date && !validator.DateTime {
 				expected = reflect.Int64
 			}
-			return time.Time{}, buildMessage(*validator.CustomMsg.OnTypeNotMatch, MessageMeta{
+			return time.Time{}, buildMessage(CodeInvalidDate, *validator.CustomMsg.OnTypeNotMatch, MessageMeta{
 				Field:        &field,
 				ExpectedType: &expected,
 				ActualType:   &actual,
 				ActualValue:  SetMessage(timeInputText(data)),
 			})
 		}
-		return time.Time{}, buildErrorMessage(field, "should be "+expectedTimeFormats(validator))
+		return time.Time{}, buildErrorMessage(CodeInvalidDate, field, "should be "+expectedTimeFormats(validator))
 	}
 
 	if validator.MinTime != nil {
 		if limit := timeLimit(*validator.MinTime, validator); result.Before(limit) {
 			text := timeLimitText(limit, validator)
 			if validator.CustomMsg.OnMin != nil {
-				return time.Time{}, buildMessage(*validator.CustomMsg.OnMin, MessageMeta{
+				return time.Time{}, buildMessage(CodeTooEarly, *validator.CustomMsg.OnMin, MessageMeta{
 					Field:           &field,
 					ExpectedMinTime: &text,
 					ActualValue:     SetMessage(timeInputText(data)),
 				})
 			}
-			return time.Time{}, buildErrorMessagef(field, "should be %s or later", text)
+			return time.Time{}, buildErrorMessagef(CodeTooEarly, field, "should be %s or later", text)
 		}
 	}
 	if validator.MaxTime != nil {
 		if limit := timeLimit(*validator.MaxTime, validator); result.After(limit) {
 			text := timeLimitText(limit, validator)
 			if validator.CustomMsg.OnMax != nil {
-				return time.Time{}, buildMessage(*validator.CustomMsg.OnMax, MessageMeta{
+				return time.Time{}, buildMessage(CodeTooLate, *validator.CustomMsg.OnMax, MessageMeta{
 					Field:           &field,
 					ExpectedMaxTime: &text,
 					ActualValue:     SetMessage(timeInputText(data)),
 				})
 			}
-			return time.Time{}, buildErrorMessagef(field, "should be %s or earlier", text)
+			return time.Time{}, buildErrorMessagef(CodeTooLate, field, "should be %s or earlier", text)
 		}
 	}
 	return result, nil

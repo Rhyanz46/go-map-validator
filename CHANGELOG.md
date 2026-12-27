@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to incremental patch versioning (`v0.0.x`).
 
+## [v0.0.53] - 2026-12-28
+
+### Added
+
+- `RunValidateAll(maxErrors)` and `ValidateJSONAll[T](r, rules, maxErrors)` return all validation errors at once instead of only the first. The error is a `*ValidationErrors`; each `FieldError` in it has a `Path` such as `address.city`, `items[2].name` or `tags[1]`.
+  - The limit is `DefaultMaxErrors` (100) when `maxErrors` is zero or less. `Truncated` is true when there were more errors.
+  - Manipulators and `UniqueFrom` are skipped once a value fails validation. `ListRules.Unique` is skipped only for a list that has an invalid element.
+  - `Error()` returns the first message, and `errors.Is` / `errors.As` look at every collected error.
+
+- Error codes. `FieldError.Code` names the kind of error, such as `required` or `too_long`, so an app can translate errors without matching the message text. `CodeOf(err)` returns the code of an error from `RunValidate`, `ValidateJSON` or `ValidateValue`. Custom messages do not change the code. The codes are listed in the README and stay the same in later versions.
+
+`RunValidate` and `ValidateJSON` still stop at the first error, with the same messages.
+
 ## [v0.0.52] - 2026-12-28
 
 Date and time rules. Existing rules behave as before. Only unkeyed struct literals of `Rules` or `MessageMeta` stop compiling, because both have new fields.

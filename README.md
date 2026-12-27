@@ -82,6 +82,7 @@ _ = result.Bind(&dto2)
 - Extensions lifecycle hooks.
 - **Short constructors** (`Str()`, `Int()`, `Email()`, `UUID()`, `IPv4()`, `StrEnum()`, …) and chain helpers (`.WithMax()`, `.Nullable()`, `.Between()`, `.Regex()`, …) for concise rule definitions.
 - **`ValidateJSON[T]`** — generic one-liner that collapses the Load → Validate → Bind pipeline for HTTP handlers.
+- **All errors at once** — `ValidateJSONAll[T]` and `RunValidateAll` return every error with its field path and a stable code. See [All Errors at Once](#all-errors-at-once).
 - **`List(elem)` and `Any()`** — primitive list helper and passthrough escape hatch for fields that should survive whitelist binding.
 - **Safe for shared & concurrent use** — rules no longer hold per-call state, so a single `rules` value can be declared as a package-level var and reused across handlers and goroutines.
 - **Multipart files survive `Bind()`** — `FileRequest` fields keep the open file handle and metadata.
@@ -216,6 +217,64 @@ if err != nil { return err }
 The 5-step pipeline remains the right choice when you need access to the `ExtraOperationData` returned by `RunValidate()` before bind — e.g. reading `GetFilledField()` / `GetNullField()` / `GetData()`, or running custom logic against the validated map before committing it to your struct. It is also the only way to use [extensions](#extensions): `ValidateJSON` creates its own builder and cannot register one, so lifecycle hooks (`BeforeLoad`, `AfterLoad`, `BeforeValidation`, `AfterValidation`) do not run under it.
 
 Since rules no longer hold per-call mutable state, the same `rules` value can be declared as a package-level variable and shared across handlers safely — including concurrent requests.
+
+## All Errors at Once
+
+`RunValidate` and `ValidateJSON` stop at the first error. Use `ValidateJSONAll[T]`, or `RunValidateAll` in the pipeline, to get every error with the path of its value:
+
+```go
+order, err := map_validator.ValidateJSONAll[Order](r, rules, 0) // 0: up to 100 errors
+var ve *map_validator.ValidationErrors
+if errors.As(err, &ve) {
+    out := map[string]string{}
+    for _, fe := range ve.Errors {
+        if _, ok := out[fe.Path]; !ok {
+            out[fe.Path] = fe.Error() // "items[2].name": "the field 'name' should be 'string'"
+        }
+    }
+    // send out as the 400 response
+} else if err != nil {
+    // ErrNoRules, ErrInvalidJsonFormat, a Bind error or an extension error
+}
+```
+
+- **Paths** look like `address.city`, `items[2].name` and `tags[1]`. A key that is empty or contains a dot, bracket, quote, backslash, space or control character is quoted: `["x.y"]`.
+- **One error per field or list element**, not one per broken constraint. A conditional rule (`RequiredIf`, `RequiredWithout`) reports one error per dependency, on the first field that could satisfy it, so a path can appear twice.
+- **The limit** is the last argument; zero or less means `DefaultMaxErrors` (100). `ve.Truncated` is true when there were more errors.
+- **Manipulators and `UniqueFrom` are skipped** once a value fails validation, so fixing those errors can bring up new ones. `ListRules.Unique` is skipped only for a list that has an invalid element.
+- **`err.Error()`** is the message of the first error, the same text `RunValidate` returns. `errors.Is` and `errors.As` look at every collected error.
+
+### Error Codes
+
+Messages are for people and their text can change. To translate an error or handle it in code, use `fe.Code`:
+
+```go
+texts := map[map_validator.ErrorCode]string{
+    map_validator.CodeRequired: "Wajib diisi",
+    map_validator.CodeTooLong:  "Terlalu panjang",
+}
+out[fe.Path] = texts[fe.Code]
+```
+
+`map_validator.CodeOf(err)` returns the code of an error from `RunValidate`, `ValidateJSON` or `ValidateValue`. It returns `""` for errors that have no code, such as `ErrNoRules` or an error from your own manipulator, which `RunValidate` and `ValidateJSON` return untouched. A custom message does not change the code. Released codes keep their meaning, but new versions can add codes, so keep a default text.
+
+| Code | Meaning |
+|---|---|
+| `required` | the value is missing or null |
+| `required_if`, `required_without` | needed because another field is filled / empty |
+| `unknown_field` | not in the rules (strict mode) |
+| `invalid_type` | wrong type, also for enum and regex rules |
+| `invalid_email`, `invalid_uuid`, `invalid_ip`, `invalid_ip_network`, `invalid_date`, `invalid_file` | wrong format |
+| `pattern_mismatch` | the regex does not match |
+| `not_in_enum` | not one of the allowed values |
+| `too_short`, `too_long` | text length |
+| `too_small`, `too_large` | number |
+| `too_few_items`, `too_many_items` | item count of a list |
+| `too_early`, `too_late` | date or time |
+| `duplicate_items` | repeated value in a list (`ListRules.Unique`) |
+| `not_unique` | same value as another field (`UniqueFrom`) |
+| `custom` | the error comes from your own function, such as a manipulator; only in `FieldError.Code` |
+| `invalid_rule` | a mistake in the rules, not in the data, such as an invalid `Default` |
 
 ## Nested Objects
 
@@ -523,13 +582,12 @@ Strict mode only sees what `net/http` parses: it does not notice undeclared keys
 - JSON numbers decode as `float64` within float64's exact range; integer literals beyond 2^53 are preserved as `int64`, up to the `int64` range. Integer rules accept whole numbers and reject fractional values.
 - `LoadFormHttp` auto-coerces scalar values: numbers become `float64` (integers beyond 2^53 stay `int64`), booleans become `bool`; unparseable values stay strings and fail the declared type check. Compound rules (`Object`, `ListObject`, `List`) are rejected with `ErrUnsupportType`, and file fields bind through `Bind()` as `FileRequest`. `LoadJsonHttp` rejects any value sent for a `File` rule, because JSON cannot carry a file.
 - Email validation only rejects clearly broken addresses: it requires exactly one `@`, a non-empty local part, no whitespace inside, and a domain that contains a dot and has no empty label. It is not full RFC compliance. Surrounding whitespace passes and stays in the value; remove it with a trim manipulator.
-- Error reporting returns the first encountered error (no multi-error aggregation with field paths yet). Evaluation order is deterministic: rule keys are validated in sorted order and strict-mode unknown-key errors are reported first.
+- `RunValidate` and `ValidateJSON` return the first encountered error; use `RunValidateAll` or `ValidateJSONAll` to [get them all](#all-errors-at-once). Evaluation order is deterministic: rule keys are validated in sorted order and strict-mode unknown-key errors are reported first.
 - Custom messages are not yet available for some errors; see the notes under [Custom Messages](#custom-messages).
 - Empty rules no longer panic. `SetRules` accepts them silently; the subsequent `Load` / `LoadJsonHttp` / `LoadFormHttp` returns `ErrNoRules` so callers can handle it uniformly.
 
 ## Roadmap
 
-- Detailed error reporting with field paths and multi-error aggregation.
 - URL params extraction helpers.
 - Base64 validation.
 - Multipart file size limits and image resolution checks.

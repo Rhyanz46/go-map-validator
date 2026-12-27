@@ -65,6 +65,58 @@ Use the 5-step form when you need `GetFilledField()` / `GetNullField()` / `GetDa
 
 ---
 
+## All Errors at Once
+
+`ValidateJSON` and `RunValidate` stop at the first error. When the client needs all of them (e.g. to mark form fields), use `ValidateJSONAll[T](r, rules, maxErrors)`, or `op.RunValidateAll(maxErrors)` in the 5-step pipeline. They are separate functions; there is no `Setting` for this.
+
+```go
+order, err := map_validator.ValidateJSONAll[Order](r, rules, 0) // 0: up to 100 errors
+var ve *map_validator.ValidationErrors
+if errors.As(err, &ve) {
+    out := map[string]string{}
+    for _, fe := range ve.Errors {
+        if _, ok := out[fe.Path]; !ok {
+            out[fe.Path] = fe.Error() // "items[2].name": "the field 'name' should be 'string'"
+        }
+    }
+    // send out as the 400 response
+} else if err != nil {
+    // ErrNoRules, ErrInvalidJsonFormat, a Bind error or an extension error
+}
+```
+
+- `ValidationErrors{Errors []*FieldError; Truncated bool}`, `FieldError{Path string; Code ErrorCode; Err error}`.
+- Paths: `address.city`, `items[2].name`, `tags[1]`; unusual keys are quoted: `["x.y"]`.
+- One error per field or list element. `RequiredIf` / `RequiredWithout` report one error per dependency, on the first dependent field, so a path can appear twice.
+- `maxErrors <= 0` means `DefaultMaxErrors` (100). `Truncated` is true when there were more.
+- Manipulators and `UniqueFrom` are skipped once a value fails validation. `ListRules.Unique` is skipped only for a list that has an invalid element.
+- `err.Error()` is the first message, the same text `RunValidate` returns.
+- `ErrNoRules`, `ErrInvalidJsonFormat`, Bind errors and extension hook errors are not wrapped in `ValidationErrors`.
+
+### Error Codes
+
+`fe.Code` names the kind of error; use it to translate or handle errors instead of matching the message. `CodeOf(err) ErrorCode` does the same for an error from `RunValidate`, `ValidateJSON` or `ValidateValue` and returns `""` when there is no code, e.g. for `ErrNoRules` or a manipulator's own error. Custom messages do not change the code. Go constants: `CodeRequired`, `CodeTooLong`, etc. New versions can add codes, so keep a default text.
+
+| Code | Meaning |
+|---|---|
+| `required` | the value is missing or null |
+| `required_if`, `required_without` | needed because another field is filled / empty |
+| `unknown_field` | not in the rules (strict mode) |
+| `invalid_type` | wrong type, also for enum and regex rules |
+| `invalid_email`, `invalid_uuid`, `invalid_ip`, `invalid_ip_network`, `invalid_date`, `invalid_file` | wrong format |
+| `pattern_mismatch` | the regex does not match |
+| `not_in_enum` | not one of the allowed values |
+| `too_short`, `too_long` | text length |
+| `too_small`, `too_large` | number |
+| `too_few_items`, `too_many_items` | item count of a list |
+| `too_early`, `too_late` | date or time |
+| `duplicate_items` | repeated value in a list (`ListRules.Unique`) |
+| `not_unique` | same value as another field (`UniqueFrom`) |
+| `custom` | the error comes from your own function, such as a manipulator; only in `FieldError.Code` |
+| `invalid_rule` | a mistake in the rules, not in the data, such as an invalid `Default` |
+
+---
+
 ## Short Constructors
 
 Each returns a `Rules` value. Chain with `.WithMax()`, `.Nullable()`, etc.
@@ -442,7 +494,7 @@ Use cases: normalize cross-field input, convert multipart form strings to number
 - `ErrInvalidJsonFormat` — returned from `LoadJsonHttp` when the body isn't a valid JSON object (a top-level array also fails), or when anything but whitespace follows the first JSON value (e.g. `{...}{...}`).
 - `ErrUnsupportType` — returned from `LoadFormHttp` for compound rules (`Object`, `ListObject`, `List`, `AnonymousObject`) and any `Type` other than string, bool, or a numeric kind.
 
-Validation errors are regular `error` values with human-readable text. Current behavior returns the first encountered error; multi-error aggregation is on the roadmap.
+Validation errors are regular `error` values with human-readable text. `RunValidate` and `ValidateJSON` return the first encountered error; `RunValidateAll` and `ValidateJSONAll` return all of them (see [All Errors at Once](#all-errors-at-once)).
 
 Empty body in `LoadJsonHttp` is treated as an empty map — rules then surface missing-required-field errors normally. It does NOT return `ErrInvalidJsonFormat`.
 
@@ -635,7 +687,11 @@ rules := map_validator.BuildRoles().
 
 ## Changelog Highlights
 
-### v0.0.52 (current)
+### v0.0.53 (current)
+
+- Added `RunValidateAll` and `ValidateJSONAll[T]`, which return all validation errors with field paths, and error codes (`FieldError.Code`, `CodeOf(err)`).
+
+### v0.0.52
 
 - Added `Date()`, `DateTime()`, `UnixTime()`, `.WithMinTime(t)`, `.WithMaxTime(t)`. Only unkeyed struct literals of `Rules` or `MessageMeta` stop compiling.
 
@@ -673,7 +729,6 @@ All v0.0.41 and v0.0.43 changes are additive on the public API.
 
 ## Things NOT yet supported
 
-- Multi-error aggregation with field paths (first error only; on roadmap, opt-in via `Setting{CollectAllErrors: true}` in a future version).
 - URL params extraction helpers.
 - Base64 validation.
 - Multipart file size limits / image resolution checks.
@@ -690,6 +745,7 @@ If the user asks for one of these features, explain it's not yet supported and s
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │ Validate HTTP JSON: map_validator.ValidateJSON[T](r, rules)     │
+│ All errors at once: map_validator.ValidateJSONAll[T](r, rules, 0)│
 │ Validate map:       op, err := builder.Load(m)                  │
 │                     extra, err := op.RunValidate()              │
 │                     err = extra.Bind(&dst)                      │

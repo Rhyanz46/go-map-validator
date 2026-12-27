@@ -14,6 +14,7 @@ type chainState struct {
 	errs        []error
 	parent      *chainState
 	children    []*chainState
+	path        *pathNode // set only by RunValidateAll
 	// isObject marks a nested rules group: only its children reach the output,
 	// even when there are none.
 	isObject bool
@@ -240,9 +241,9 @@ func (cs *chainState) RunUniqueChecker() {
 				originKey := cs.GetKey()
 				targetKey := bro.GetKey()
 				if targetKey == unique && reflect.DeepEqual(bro.GetValue(), cs.GetValue()) {
-					msgError := fmt.Errorf("value of '%s' and '%s' fields must be different", originKey, targetKey)
+					msgError := withCode(CodeNotUnique, fmt.Errorf("value of '%s' and '%s' fields must be different", originKey, targetKey))
 					if cs.CustomMsg != nil && cs.CustomMsg.uniqueNotNil() {
-						msgError = buildMessage(*cs.CustomMsg.OnUnique, MessageMeta{
+						msgError = buildMessage(CodeNotUnique, *cs.CustomMsg.OnUnique, MessageMeta{
 							Field:        &originKey,
 							UniqueOrigin: &originKey,
 							UniqueTarget: &targetKey,

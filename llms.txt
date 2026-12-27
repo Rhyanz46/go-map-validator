@@ -22,6 +22,7 @@ Framework-agnostic. Works with `net/http`, gin, echo, and fiber (fiber has no `*
 ## Core API
 
 - [ValidateJSON one-liner](https://github.com/Rhyanz46/go-map-validator/blob/main/README.md#one-liner-for-json-handlers): `ValidateJSON[T](r *http.Request, rules RulesWrapper) (T, error)` — full Load → Validate → Bind pipeline in a single call
+- [All errors at once](https://github.com/Rhyanz46/go-map-validator/blob/main/README.md#all-errors-at-once): `ValidateJSONAll[T](r, rules, maxErrors) (T, error)` and `RunValidateAll(maxErrors)` — return `*ValidationErrors` with a path such as `items[2].name` and a stable code such as `too_long` for every error; `CodeOf(err)` gives the code of a single error
 - [Short constructors](https://github.com/Rhyanz46/go-map-validator/blob/main/map_validator/shortcuts.go): `Str`, `Int`, `Int64`, `Float64`, `Bool`, `Email`, `UUID`, `IPv4`, `Date`, `DateTime`, `UnixTime`, `StrEnum`, `IntEnum`, `NestedObject`, `ListOfObject`, `List`, `Any`
 - [Chain helpers on Rules](https://github.com/Rhyanz46/go-map-validator/blob/main/map_validator/shortcuts.go): `.Nullable`, `.Default`, `.WithMin`, `.WithMax`, `.Between`, `.WithMinTime`, `.WithMaxTime`, `.Regex`, `.WithMsg`, `.UniqueFrom`, `.WithRequiredIf`, `.WithRequiredWithout` (value-receiver, safe to chain)
 - [Builder](https://github.com/Rhyanz46/go-map-validator/blob/main/map_validator/roles_builder.go): `BuildRoles().SetRule(name, rule).SetSetting(...).Done()` — returns `RulesWrapper`, reusable across handlers and goroutines
@@ -61,4 +62,4 @@ Framework-agnostic. Works with `net/http`, gin, echo, and fiber (fiber has no `*
 - [CONTRIBUTING](https://github.com/Rhyanz46/go-map-validator/blob/main/CONTRIBUTING.md): contribution guide
 - [SECURITY](https://github.com/Rhyanz46/go-map-validator/blob/main/SECURITY.md): security policy
 - [Internals](https://github.com/Rhyanz46/go-map-validator/tree/main/map_validator): source files — `functions.go`, `implements.go`, `tree_chaining.go`, `helpers.go`, `shortcuts.go`
-- [Roadmap](https://github.com/Rhyanz46/go-map-validator/blob/main/README.md#roadmap): multi-error aggregation with field paths, URL params extraction, base64 validation, multipart file size limits, OpenAPI spec generator, multi-validator per field
+- [Roadmap](https://github.com/Rhyanz46/go-map-validator/blob/main/README.md#roadmap): URL params extraction, base64 validation, multipart file size limits, OpenAPI spec generator, multi-validator per field
