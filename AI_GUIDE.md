@@ -96,14 +96,14 @@ Dalam kasus itu AI boleh lanjut **tapi wajib**:
 1. **MUST set `Max` di semua string field.** String tanpa Max = DoS gate. Default aman: `Str().WithMax(255)`, `Str().WithMax(1000)` untuk description panjang. Jangan biarkan tanpa batas.
 2. **MUST pakai `UUID()` untuk semua ID eksternal** — path param UUID, body `id`, foreign key. Jangan pakai `Str()` untuk ID.
 3. **MUST pakai `StrEnum()` / `IntEnum()` untuk field dengan nilai terbatas** — role, status, type, category. Jangan regex bebas yang bisa bocor.
-4. **SHOULD pasang manipulator `TrimValidation`** untuk semua string input user-facing — sanitasi default.
+4. **SHOULD pasang manipulator `TrimValidation`** untuk semua string input user-facing — sanitasi default. Manipulator jalan **setelah** validasi, jadi `Email()` tetap menolak `" a@b.com "` walaupun ada trim.
 5. **MUST NOT validate password strength di map_validator.** Hanya length (Min/Max). Regex complexity = service layer.
 
 ### 📐 Code style & konsistensi
 
 6. **MUST pakai `ValidateJSON[T]`** untuk pattern biasa (validate + bind JSON body). Jangan tulis pipeline 5-langkah kecuali butuh akses `GetFilledField()` / custom logic pre-bind.
 7. **MUST pakai short constructors** (`Email()`, `UUID()`, `Str().WithMax(n)`, dst). Struct literal `Rules{...}` hanya kalau field yang dibutuhkan belum ada short helper-nya.
-8. **MUST pakai `List(elem)` untuk slice primitive** — `[]string`, `[]int`, `[]uuid.UUID`, dll. Jangan biarkan struct field slice tanpa rule (akan di-strip silently di Bind). Contoh: `SetRule("tags", List(Str().WithMax(64)))`.
+8. **MUST pakai `List(elem)` untuk slice primitive** — `[]string`, `[]int`, `[]uuid.UUID`, dll. Jangan biarkan struct field slice tanpa rule (akan di-strip silently di Bind). Contoh: `SetRule("tags", List(Str().WithMax(64)))`. Kalau harus berupa list tapi isinya bebas (campuran, `null`), pakai `List(Any())`; nilai yang bukan list ditolak.
 9. **MUST pakai `Any()` untuk field heterogen** yang tidak ingin divalidasi tapi harus survive Bind (metadata, raw config, third-party payload). Pair dengan `.Nullable()` kalau optional. Tanpa rule = silent drop.
 10. **SHOULD extract rules ke package-level var** kalau dipakai 2+ handler. Inline acceptable kalau hanya 1 handler.
 11. **SHOULD naming convention**: `<Action><Resource>Rules` — `CreateUserRules`, `UpdateRegistryRules`, `ListMembersRules`.
@@ -157,7 +157,7 @@ Dalam kasus itu AI boleh lanjut **tapi wajib**:
 
 ## 🛡 Whitelist Binding (Important — sering bikin AI bingung)
 
-`map_validator` melakukan **whitelist binding**: hanya field yang punya `SetRule()` yang survive ke struct hasil `Bind()`. Field yang ada di body JSON tapi tidak ada di rules **di-strip diam-diam**.
+`map_validator` melakukan **whitelist binding**: hanya field yang punya `SetRule()` yang survive ke struct hasil `Bind()`. Field yang ada di body JSON tapi tidak ada di rules **di-strip diam-diam**, kecuali strict mode aktif — di situ field tersebut ditolak dengan error.
 
 **Kenapa ini security feature**: cegah mass-assignment. Body `{"name":"x","is_admin":true}` tidak bisa inject `IsAdmin` ke struct kalau AI tidak deklarasi rule untuk field itu.
 
@@ -525,6 +525,7 @@ if err != nil {
 **Short constructors yang tersedia:**
 - Type: `Str()`, `Int()`, `Int64()`, `Float64()`, `Bool()`, `Email()`, `UUID()`, `IPv4()`
 - Enum: `StrEnum(items...)`, `IntEnum(items...)`
+- List/passthrough: `List(elem)`, `Any()`, `List(Any())` (wajib list, isi elemen bebas)
 - Nesting: `NestedObject(rules)`, `ListOfObject(rules)`
 - Chain: `.Nullable()`, `.Default(v)`, `.WithMin(n)`, `.WithMax(n)`, `.Between(min, max)`, `.Regex(pattern)`, `.WithMsg(cm)`, `.UniqueFrom(fields...)`, `.WithRequiredIf(fields...)`, `.WithRequiredWithout(fields...)`
 
@@ -585,20 +586,20 @@ if err != nil {
 
 ### What LoadJsonHttp Does:
 1. **Parses JSON body** from HTTP request
-2. **Validates JSON syntax** - returns error for invalid JSON
-3. **Applies strict mode rules** (if enabled)
-4. **Prepares data for validation rules**
-5. **Returns validation builder** for next step
+2. **Validates JSON syntax** - returns error for invalid JSON, or if anything but whitespace follows the first JSON value
+3. **Prepares data for validation rules**
+4. **Returns validation builder** for next step
+
+Strict mode and field rules are checked later, by `RunValidate()`.
 
 ### Common LoadJsonHttp Errors
 ```go
 jsonDataValidate, err := jsonDataRoles.LoadJsonHttp(c.Request)
 if err != nil {
     // Common errors:
-    // - Invalid JSON syntax
-    // - Missing required fields (in strict mode)
-    // - Unknown fields (in strict mode)
-    // - Invalid data types
+    // - ErrInvalidJsonFormat: invalid JSON syntax, or trailing data after the JSON value
+    // - ErrNoRules: no rules were set
+    // Missing fields, unknown fields (strict mode) and wrong types surface from RunValidate()
 
     c.JSON(http.StatusBadRequest, gin_utils.MessageResponse{
         Message: err.Error(), // Will show specific error
@@ -1382,6 +1383,20 @@ OnMax: map_validator.SetMessage("Username cannot exceed 20 characters")
 .SetSetting(map_validator.Setting{Strict: true})
 ```
 
+Strict mode rejects undeclared keys with `'<key>' is not allowed key`. It applies to `Load`, `LoadJsonHttp`, and (since v0.0.50) `LoadFormHttp`.
+
+For forms, every undeclared key in the request body is rejected, including file parts and empty values. URL query keys such as `utm_source` are ignored. When generating strict form rules, declare everything the form sends:
+
+```go
+rules := map_validator.BuildRoles().
+    SetRule("name", map_validator.Str().WithMax(100)).
+    SetRule("csrf_token", map_validator.Any().Nullable()).
+    SetRule("action", map_validator.StrEnum("save", "publish").Nullable()). // <button name="action" value="save">
+    SetRule("avatar", map_validator.Rules{File: true, Null: true}).         // optional file input
+    SetSetting(map_validator.Setting{Strict: true}).
+    Done()
+```
+
 ### Complete Example with Settings
 ```go
 roles := map_validator.BuildRoles()
@@ -1715,7 +1730,7 @@ roles.
 4. **Set appropriate max lengths** for all string fields
 5. **Use UUID validation** for ID fields
 6. **Handle errors consistently** across all endpoints
-7. **Use strict mode** when you want to reject unknown fields
+7. **Use strict mode** when you want to reject unknown fields. For forms, declare CSRF tokens and named submit buttons too
 8. **Validate nested objects** for complex data structures
 9. **Use conditional requirements** for optional but dependent fields
 10. **Log validation errors** for debugging purposes
