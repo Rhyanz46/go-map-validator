@@ -1,6 +1,9 @@
 package map_validator
 
-import "reflect"
+import (
+	"reflect"
+	"time"
+)
 
 // Shortcut constructors and chain helpers to reduce boilerplate at call sites.
 //
@@ -24,6 +27,18 @@ func Bool() Rules    { return Rules{Type: reflect.Bool} }
 func Email() Rules   { return Rules{Email: true} }
 func UUID() Rules    { return Rules{UUID: true} }
 func IPv4() Rules    { return Rules{IPV4: true} }
+
+// Date accepts "YYYY-MM-DD" and returns that day at midnight UTC. A time.Time
+// from a Go map keeps its own calendar day.
+func Date() Rules { return Rules{Date: true} }
+
+// DateTime accepts RFC3339 text with an offset ("2026-01-02T15:04:05+07:00")
+// and returns the same instant in UTC.
+func DateTime() Rules { return Rules{DateTime: true} }
+
+// UnixTime accepts whole seconds since 1970 and returns the time in UTC.
+// Milliseconds are not supported.
+func UnixTime() Rules { return Rules{UnixTime: true} }
 
 // --- Enum constructors (base-typed to avoid reflect gymnastics at call site) ---
 
@@ -104,6 +119,15 @@ func (r Rules) Between(min, max int64) Rules {
 	r.Max = SetTotal(max)
 	return r
 }
+
+// WithMinTime sets the earliest time allowed, t included. With Date only the
+// calendar day of t counts. The limit is fixed when the rule is built, so
+// build the rule per request when you pass time.Now().
+func (r Rules) WithMinTime(t time.Time) Rules { r.MinTime = &t; return r }
+
+// WithMaxTime sets the latest time allowed, t included. See WithMinTime.
+func (r Rules) WithMaxTime(t time.Time) Rules { r.MaxTime = &t; return r }
+
 func (r Rules) Regex(pattern string) Rules        { r.RegexString = pattern; return r }
 func (r Rules) WithMsg(m CustomMsg) Rules         { r.CustomMsg = m; return r }
 func (r Rules) UniqueFrom(fields ...string) Rules { r.Unique = fields; return r }

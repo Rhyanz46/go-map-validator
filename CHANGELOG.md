@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to incremental patch versioning (`v0.0.x`).
 
+## [Unreleased]
+
+### Added
+
+- `Date()` (`YYYY-MM-DD`), `DateTime()` (RFC3339) and `UnixTime()` (whole seconds) validate dates and return a `time.Time` in UTC, so fields bind to `time.Time` and `*time.Time` (#34, #58). They work in JSON, forms, Go maps, nested objects and `List(...)`. The matching `Rules` fields are `Date`, `DateTime` and `UnixTime`; set several to accept several formats.
+- `.WithMinTime(t)` and `.WithMaxTime(t)` set inclusive limits (`Rules.MinTime`, `Rules.MaxTime`). `Min`/`Max` on a date rule, or a time limit on another rule, return an error instead of being ignored.
+- Message variables `${expected_min_time}` and `${expected_max_time}` for `OnMin` and `OnMax`. For a date value, `${actual_value}` is also filled in `OnTypeNotMatch`, `OnMin` and `OnMax`.
+
+Existing rules behave as before. Only unkeyed struct literals of `Rules` or `MessageMeta` stop compiling, because both have new fields.
+
 ## [v0.0.50]
 
 **BREAKING: v0.0.50 rejects some input that v0.0.49 accepts.** Validation results

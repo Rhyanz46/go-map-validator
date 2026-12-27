@@ -79,6 +79,9 @@ Each returns a `Rules` value. Chain with `.WithMax()`, `.Nullable()`, etc.
 | `Email()` | email format (rejects clearly broken addresses, not RFC) | `Rules{Email: true}` |
 | `UUID()` | UUID format | `Rules{UUID: true}` |
 | `IPv4()` | IPv4 address | `Rules{IPV4: true}` |
+| `Date()` | `YYYY-MM-DD` → `time.Time` | `Rules{Date: true}` |
+| `DateTime()` | RFC3339 with offset → `time.Time` | `Rules{DateTime: true}` |
+| `UnixTime()` | Unix seconds → `time.Time` | `Rules{UnixTime: true}` |
 | `StrEnum(items...)` | string enum | `Rules{Type: reflect.String, Enum: &EnumField[any]{Items: []string{...}}}` |
 | `IntEnum(items...)` | int enum | `Rules{Type: reflect.Int, Enum: &EnumField[any]{Items: []int{...}}}` |
 | `NestedObject(w RulesWrapper)` | nested object | `Rules{Object: w}` |
@@ -95,6 +98,8 @@ func (r Rules) Default(v interface{}) Rules  // sets IfNull = v
 func (r Rules) WithMin(n int64) Rules        // sets Min
 func (r Rules) WithMax(n int64) Rules        // sets Max
 func (r Rules) Between(min, max int64) Rules // sets both
+func (r Rules) WithMinTime(t time.Time) Rules // date rules only: earliest time, inclusive
+func (r Rules) WithMaxTime(t time.Time) Rules // date rules only: latest time, inclusive
 func (r Rules) Regex(pattern string) Rules   // sets RegexString
 func (r Rules) WithMsg(m CustomMsg) Rules    // sets CustomMsg
 func (r Rules) UniqueFrom(fields ...string) Rules          // must differ from other fields
@@ -141,6 +146,46 @@ Example: rule `Int()` accepts JSON `"port": 80` (float64 under the hood) as vali
 
 - `UUID: true` → parses with `google/uuid`, returns `uuid.UUID` typed.
 - `UUIDToString: true` → same, but returns the original string (handy for direct JSON binding).
+
+### Date / DateTime / UnixTime
+
+Results are always `time.Time` in UTC.
+
+| Constructor | Accepts | Result |
+|---|---|---|
+| `Date()` | `YYYY-MM-DD` | that day at midnight UTC |
+| `DateTime()` | RFC3339 text; the offset is required | the same instant in UTC |
+| `UnixTime()` | whole seconds, not milliseconds; a number in JSON, digits in a form | that instant in UTC |
+
+```go
+type Event struct {
+    Day      time.Time   `json:"day"`
+    At       time.Time   `json:"at"`
+    End      *time.Time  `json:"end"`
+    Holidays []time.Time `json:"holidays"`
+}
+
+minDay := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+rules := map_validator.BuildRoles().
+    SetRule("day", map_validator.Date().WithMinTime(minDay)).           // "2026-01-02"
+    SetRule("at", map_validator.UnixTime()).                            // 1767312000
+    SetRule("end", map_validator.DateTime().Nullable()).                // "2026-01-02T17:00:00+07:00"
+    SetRule("holidays", map_validator.List(map_validator.Date()).WithMax(10)).
+    Done()
+
+event, err := map_validator.ValidateJSON[Event](r, rules)
+```
+
+- Bind to `time.Time`, or to `*time.Time` for nullable fields. A `string` field receives RFC3339 text, and an integer field fails to bind. `GetData()` and manipulators also get a `time.Time`.
+- `WithMinTime(t)` and `WithMaxTime(t)` are inclusive. In a `List` they apply to each element. With `Date()` only the calendar day of `t` counts.
+- A limit is fixed when the rule is built. Do not use `time.Now()` in package-level rules; build the rule per request instead.
+- `WithMin`, `WithMax` and `Between` on a date rule return an error. After `List(...)` they limit the item count.
+- To accept several formats, set the flags together: `Rules{Date: true, UnixTime: true}`.
+- With `Load`, a value can also be a `time.Time`: `Date()` keeps its own calendar day and `UnixTime()` drops the fraction of a second. This works in nested maps, but not in a Go struct used as a nested object: its times become RFC3339 text, which `Date()` and `UnixTime()` reject.
+- Years outside 0-9999 (in UTC) are rejected.
+- `UnixTime()` rejects fractions, except those too small for a float64 (for current times, about 0.1 microseconds or less): JSON decoding rounds them away first.
+- Custom messages: `OnTypeNotMatch` for a wrong format, `OnMin` and `OnMax` for time limits. All three have `${actual_value}`; `OnMin` has `${expected_min_time}` and `OnMax` has `${expected_max_time}`. Item count and `OnUnique` messages do not have these variables.
 
 ### IPv4 variants
 
@@ -218,11 +263,11 @@ SetRule("slugs",  map_validator.List(map_validator.Str().Regex("^[a-z]+$")))    
 ```
 
 Rules:
-- Element constraints (`Min`, `Max`, `Regex`, `Enum`, `UUID`, `Email`, `IPv4`) belong to the inner rule.
+- Element constraints (`Min`, `Max`, `MinTime`, `MaxTime`, `Regex`, `Enum`, `UUID`, `Email`, `IPv4`) belong to the inner rule.
 - Container size constraints chain after `List(...)` via `.WithMin` / `.WithMax` / `.Between`.
 - `CustomMsg` on the inner rule (e.g. `Str().WithMax(3).WithMsg(CustomMsg{OnMax: ...})`) propagates to element-level errors with `${actual_length}` / `${expected_max_length}`. If the element has no limit of its own, `OnMin`/`OnMax` describe the item count instead.
 - `List(Any())` requires a list but leaves elements free (mixed types and `null` pass). Limits chained after `List(...)` and `ListRules{Unique: true}` apply; `Min`/`Max` on the inner `Any()` are ignored.
-- Bind to typed slices: `[]string`, `[]int`, `[]uuid.UUID`, `[]float64` all work — JSON unmarshal handles type conversion via TextUnmarshaler.
+- Bind to typed slices: `[]string`, `[]int`, `[]uuid.UUID`, `[]float64`, `[]time.Time` all work — JSON unmarshal handles type conversion via TextUnmarshaler.
 
 Legacy verbose form (still supported):
 
@@ -252,7 +297,7 @@ SetRule("settings", map_validator.Any().Nullable())   // optional, any value
 
 `LoadFormHttp` parses `application/x-www-form-urlencoded` and `multipart/form-data` requests:
 
-- Supported: primitive rules (`Str`, `Int`, `Int64`, `Float64`, `Bool`, `Email`, `UUID`, `IPv4`, `StrEnum`, `IntEnum`, `.Regex()`) and file upload fields (`FileRequest`).
+- Supported: primitive rules (`Str`, `Int`, `Int64`, `Float64`, `Bool`, `Email`, `UUID`, `IPv4`, `Date`, `DateTime`, `UnixTime`, `StrEnum`, `IntEnum`, `.Regex()`) and file upload fields (`FileRequest`).
 - Numeric and boolean strings are automatically normalized and coerced.
 - **Compound structures** (`Object`, `ListObject`, `List`, `AnonymousObject`) have no standard flat form representation and will fail early with `ErrUnsupportType`. Use JSON endpoints for nested payloads.
 - **Strict mode** (since v0.0.50): with `Setting{Strict: true}`, undeclared keys in the request body — urlencoded values, multipart values, and file parts, even when empty — are rejected with `'<key>' is not allowed key`. URL query keys such as `utm_source` are ignored. Without `Strict`, undeclared keys are silently dropped.
@@ -320,7 +365,8 @@ Replaced at error time:
 - `${expected_max_length}` — rule's Max
 - `${unique_origin}` — origin field of the unique check
 - `${unique_target}` — compared field of the unique check
-- `${actual_value}` — given value (available in `OnEnumValueNotMatch`)
+- `${actual_value}` — given value (available in `OnEnumValueNotMatch` and, for a date value, in `OnTypeNotMatch`, `OnMin` and `OnMax`; not for a list item count)
+- `${expected_min_time}` / `${expected_max_time}` — date rule limits (available in `OnMin` / `OnMax`)
 - `${enum_values}` — allowed enum items (available in `OnEnumValueNotMatch`)
 
 ### Helpers
@@ -587,6 +633,10 @@ rules := map_validator.BuildRoles().
 
 ## Changelog Highlights
 
+### Unreleased
+
+- Added `Date()`, `DateTime()`, `UnixTime()`, `.WithMinTime(t)`, `.WithMaxTime(t)`. Additive only.
+
 ### v0.0.50 (current)
 
 Breaking: rejects some input that v0.0.49 accepts. No exported API changes.
@@ -643,6 +693,8 @@ If the user asks for one of these features, explain it's not yet supported and s
 │ Share rules:        package-level var, safe for concurrency      │
 │                                                                  │
 │ Constructors:  Str Int Int64 Float64 Bool Email UUID IPv4       │
+│ Dates:         Date() DateTime() UnixTime()                     │
+│                .WithMinTime(t) .WithMaxTime(t)                  │
 │ Enum:          StrEnum(…) IntEnum(…)                            │
 │ Nesting:       NestedObject(w) ListOfObject(w)                  │
 │ List/Any:      List(elem) Any() Any().Nullable()                │
