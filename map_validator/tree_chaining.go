@@ -15,6 +15,9 @@ type chainState struct {
 	parent      *chainState
 	children    []*chainState
 	path        *pathNode // set only by RunValidateAll
+	// isObject marks a nested rules group: only its children reach the output,
+	// even when there are none.
+	isObject bool
 }
 
 func (cs *chainState) AddError(err error) ChainerType {
@@ -144,7 +147,7 @@ func (cs *chainState) GetValue() interface{} {
 
 func (cs *chainState) recursiveToMap() map[string]interface{} {
 	result := make(map[string]interface{})
-	if len(cs.children) == 0 {
+	if len(cs.children) == 0 && !cs.isObject {
 		// If no children, set value directly, or set to nil if value is nil
 		if cs.value != nil {
 			result[cs.key] = cs.value

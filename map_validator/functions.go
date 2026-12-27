@@ -324,6 +324,9 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 				return nil, err
 			}
 		}
+		if node, ok := cChain.(*chainState); ok {
+			node.isObject = true
+		}
 		objRules := rule.Object.getRules()
 		for _, keyX := range sortedKeys(objRules) {
 			_, err = validateRecursive(cChain, rule.Object, innerState, keyX, objRes, objRules[keyX], fromJSONEncoder)
@@ -548,7 +551,11 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 	//	return nil, errors.New("you need to input validatorType in '" + field + "' field")
 	//}
 
-	if dataType != validator.Type && !customData && !handleIntOnHttpJson {
+	// A regex skips the type check below, so it could let such text through
+	nonFiniteText := dataFrom == fromHttpMultipartForm && isIntegerFamily(validator.Type) &&
+		validator.Enum == nil && isNonFiniteText(data)
+
+	if nonFiniteText || (dataType != validator.Type && !customData && !handleIntOnHttpJson) {
 		if coercesNumbers(dataFrom) && isIntegerFamily(validator.Type) {
 			validator.Type = reflect.Int
 		}
@@ -769,9 +776,9 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 			case dataType == reflect.Float32 || dataType == reflect.Float64:
 				// Compare floats without int64 truncation so 3.9 does not pass Max=3
 				num := reflect.ValueOf(data).Float()
-				if num < float64(*validator.Min) {
+				if num < float64(*validator.Min) || math.IsNaN(num) {
 					isErr = true
-					actualLength = int64(num)
+					actualLength = floatLength(num)
 				}
 			case isUintKind(dataType):
 				// Compare in uint64 space: int64(v.Uint()) wraps huge values negative
@@ -822,9 +829,9 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 			case dataType == reflect.Float32 || dataType == reflect.Float64:
 				// Compare floats without int64 truncation so 3.9 does not pass Max=3
 				num := reflect.ValueOf(data).Float()
-				if num > float64(*validator.Max) {
+				if num > float64(*validator.Max) || math.IsNaN(num) {
 					isErr = true
-					actualLength = int64(num)
+					actualLength = floatLength(num)
 				}
 			case isUintKind(dataType):
 				// Compare in uint64 space: int64(v.Uint()) wraps huge values negative
@@ -923,9 +930,9 @@ func validateListElement(it interface{}, validator Rules, elementKind reflect.Ki
 		if isIntegerFamily(effectiveKind) && isIntegerFamily(gotKind) {
 			// normalize to float64 for comparison (named-type safe)
 			num := numericAsFloat64(it)
-			if elementMinPtr != nil && num < float64(*elementMinPtr) {
+			if elementMinPtr != nil && (num < float64(*elementMinPtr) || math.IsNaN(num)) {
 				if validator.CustomMsg.OnMin != nil {
-					actualLen := int64(num)
+					actualLen := floatLength(num)
 					return buildMessage(*validator.CustomMsg.OnMin, MessageMeta{
 						Field:             &field,
 						ExpectedMinLength: elementMinPtr,
@@ -934,9 +941,9 @@ func validateListElement(it interface{}, validator Rules, elementKind reflect.Ki
 				}
 				return buildErrorMessagef(field, "should be or greater than %v", *elementMinPtr)
 			}
-			if elementMaxPtr != nil && num > float64(*elementMaxPtr) {
+			if elementMaxPtr != nil && (num > float64(*elementMaxPtr) || math.IsNaN(num)) {
 				if validator.CustomMsg.OnMax != nil {
-					actualLen := int64(num)
+					actualLen := floatLength(num)
 					return buildMessage(*validator.CustomMsg.OnMax, MessageMeta{
 						Field:             &field,
 						ExpectedMaxLength: elementMaxPtr,
@@ -1147,6 +1154,15 @@ func SetMessage(msg string) *string { return &msg }
 // anyPtr boxes a value into *interface{} for MessageMeta length fields that may
 // hold int64 or uint64, so huge uint64 values format without int64 overflow.
 func anyPtr(v interface{}) *interface{} { return &v }
+
+// floatLength is the ${actual_length} of a float. NaN has no integer form, so it
+// is reported as is.
+func floatLength(num float64) interface{} {
+	if math.IsNaN(num) {
+		return num
+	}
+	return int64(num)
+}
 
 func toInterfaceSlice(slice interface{}) ([]interface{}, bool) {
 
@@ -1419,8 +1435,9 @@ func integerCoercion(dataFrom loadFromType, expected, actual reflect.Kind) bool 
 // coerceFormValue normalizes a raw form string into the JSON-like primitive the
 // validator expects for the declared kind: numbers become float64 (matching the
 // JSON decoder), booleans become bool. Integers beyond float64's exact range
-// stay int64 so they do not lose precision. On parse failure the raw string is
-// returned so the normal type check reports a clear "should be 'int'" error.
+// stay int64 so they do not lose precision. On parse failure, and for NaN and
+// infinities, the raw string is returned so the normal type check reports a
+// clear "should be 'int'" error.
 func coerceFormValue(value string, kind reflect.Kind) interface{} {
 	switch {
 	case kind == reflect.Bool:
@@ -1434,11 +1451,23 @@ func coerceFormValue(value string, kind reflect.Kind) interface{} {
 			}
 			return float64(i)
 		}
-		if f, err := strconv.ParseFloat(value, 64); err == nil {
+		if f, err := strconv.ParseFloat(value, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
 			return f
 		}
 	}
 	return value
+}
+
+// isNonFiniteText reports whether data is text that parses as NaN or an
+// infinity, including numbers too large for float64 such as "1e999".
+func isNonFiniteText(data interface{}) bool {
+	text, ok := asString(data)
+	if !ok {
+		return false
+	}
+	// on overflow ParseFloat returns an infinity together with the error
+	f, _ := strconv.ParseFloat(text, 64)
+	return math.IsNaN(f) || math.IsInf(f, 0)
 }
 
 func isIntegerFamily(dataType reflect.Kind) bool {
