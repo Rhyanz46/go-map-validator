@@ -95,7 +95,7 @@ if errors.As(err, &ve) {
 
 ### Error Codes
 
-`fe.Code` names the kind of error; use it to translate or handle errors instead of matching the message. `CodeOf(err) ErrorCode` does the same for an error from `RunValidate`, `ValidateJSON` or `ValidateValue` and returns `""` when there is no code. Custom messages do not change the code. Go constants: `CodeRequired`, `CodeTooLong`, etc. New versions can add codes, so keep a default text.
+`fe.Code` names the kind of error; use it to translate or handle errors instead of matching the message. `CodeOf(err) ErrorCode` does the same for an error from `RunValidate`, `ValidateJSON` or `ValidateValue` and returns `""` when there is no code, e.g. for `ErrNoRules` or a manipulator's own error. Custom messages do not change the code. Go constants: `CodeRequired`, `CodeTooLong`, etc. New versions can add codes, so keep a default text.
 
 | Code | Meaning |
 |---|---|
@@ -112,8 +112,8 @@ if errors.As(err, &ve) {
 | `too_early`, `too_late` | date or time |
 | `duplicate_items` | repeated value in a list (`ListRules.Unique`) |
 | `not_unique` | same value as another field (`UniqueFrom`) |
-| `custom` | the error comes from your own function, such as a manipulator |
-| `invalid_rule` | a mistake in the rules, not in the data |
+| `custom` | the error comes from your own function, such as a manipulator; only in `FieldError.Code` |
+| `invalid_rule` | a mistake in the rules, not in the data, such as an invalid `Default` |
 
 ---
 
