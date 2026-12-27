@@ -112,6 +112,9 @@ func (state *dataState) LoadJsonHttp(r *http.Request) (*finalOperation, error) {
 		} else {
 			return nil, ErrInvalidJsonFormat
 		}
+	} else if hasTrailingData(io.MultiReader(decoder.Buffered(), r.Body)) {
+		// the body must hold exactly one JSON value; only whitespace may follow
+		return nil, ErrInvalidJsonFormat
 	}
 	if mapData == nil {
 		// a body of literal `null` decodes to a nil map — treat it as empty
@@ -182,6 +185,9 @@ func (state *dataState) LoadFormHttp(r *http.Request) (*finalOperation, error) {
 		} else {
 			mapData[key] = coerceFormValue(value, rule.Type)
 		}
+	}
+	if state.rules.getSetting().Strict {
+		addUndeclaredFormKeys(r, state.rules.getRules(), mapData)
 	}
 	//if state.strictAllowedValue {
 	//	if err := state.checkStrictKeys(mapData); err != nil {
