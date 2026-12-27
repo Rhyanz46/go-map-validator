@@ -445,6 +445,10 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		if !validator.NilIfNull && validator.IfNull != nil {
 			// A default value goes through the same validation as any other
 			// value — an invalid default is a rule error, not a silent bypass.
+			if validator.File {
+				// The default is set by the developer, not sent as JSON
+				dataFrom = fromMapString
+			}
 			return validateValueInternal(validator.IfNull, validator, dataFrom, field)
 		}
 		return nil, nil
@@ -678,6 +682,18 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 	}
 
 	if validator.File {
+		// JSON cannot carry a file, so plain JSON here is unvalidated input
+		if (dataFrom == fromHttpJson || dataFrom == fromJSONEncoder) && isPlainJSONValue(data) {
+			if validator.CustomMsg.OnTypeNotMatch != nil {
+				expectedType := reflect.TypeOf(FileRequest{}).Kind()
+				return nil, buildMessage(*validator.CustomMsg.OnTypeNotMatch, MessageMeta{
+					Field:        &field,
+					ExpectedType: &expectedType,
+					ActualType:   &dataType,
+				})
+			}
+			return nil, buildErrorMessage(field, "is not valid file")
+		}
 		//this will return FileRequest
 		return data, nil
 	}
@@ -1333,6 +1349,16 @@ func normalizeJSONNumbers(v interface{}) interface{} {
 		return string(t)
 	}
 	return v
+}
+
+// isPlainJSONValue reports whether v has a type that decoded JSON can hold, as
+// opposed to a Go value such as FileRequest that an extension put in the data.
+func isPlainJSONValue(v interface{}) bool {
+	switch v.(type) {
+	case string, bool, float64, int64, json.Number, map[string]interface{}, []interface{}:
+		return true
+	}
+	return false
 }
 
 func isDataInList[T validatorType](key T, data []T) (result bool) {
