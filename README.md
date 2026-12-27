@@ -346,6 +346,13 @@ rules := map_validator.BuildRoles().
     Done()
 ```
 
+When several fields name the same dependency, the two rules differ:
+
+- `RequiredIf`: when the dependency is filled, **every** field that names it must be filled. The error lists the missing fields.
+- `RequiredWithout`: when the dependency is absent, **one** filled field is enough for the whole group.
+
+A field with a default (`IfNull` / `.Default(v)`) counts as filled, but a default on the dependency itself does not trigger the requirement.
+
 Dependency fields don't need their own `Rules` entry — the conditional check runs against the payload itself, so an undeclared dependency still triggers the requirement when it is absent (`RequiredWithout`) or filled (`RequiredIf`). The exception is `LoadFormHttp`, which only reads declared keys: give the dependency its own rule there, e.g. `Any().Nullable()`.
 
 ## Custom Messages

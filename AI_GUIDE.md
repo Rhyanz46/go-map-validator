@@ -787,6 +787,7 @@ Field is required only when another field is present:
     RequiredIf: []string{"confirm_password"}, // Required if confirm_password exists
 })
 ```
+When several fields name the same dependency, every one of them is required. `RequiredWithout` differs: one filled field is enough for the whole group.
 
 ### 2. **IfNull - Default Values**
 Provide default values for optional fields:

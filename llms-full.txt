@@ -164,8 +164,9 @@ Example: rule `Int()` accepts JSON `"port": 80` (float64 under the hood) as vali
 
 ### RequiredIf / RequiredWithout
 
-- `RequiredIf: []string{"x"}` — field required when `x` is present (non-null).
-- `RequiredWithout: []string{"x"}` — field required when `x` is absent (null).
+- `RequiredIf: []string{"x"}` — field required when `x` is present (non-null). If several fields name `x`, every one of them must be filled; the error lists the missing ones.
+- `RequiredWithout: []string{"x"}` — field required when `x` is absent (null). If several fields name `x`, one filled field is enough for the group.
+- A field with a `Default` counts as filled. A `Default` on `x` itself does not make `x` present.
 - Evaluated after all fields in the same scope resolve.
 
 ### Strict mode

@@ -5,6 +5,39 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to incremental patch versioning (`v0.0.x`).
 
+## [Unreleased]
+
+**BREAKING: `RequiredIf` now requires every field that names the dependency.**
+Some input that v0.0.50 accepts is rejected. No exported API changes, so your
+code still compiles and the difference only shows at runtime.
+
+### Changed
+
+- **`RequiredIf` is checked for each field.** When several fields shared one dependency, filling any one of them satisfied all of them. Now, when the dependency is present and not null, each of these fields must be filled. This applies at the top level, in nested objects, and in list items.
+- The error text keeps its format but lists only the missing fields, in alphabetical order and without duplicates.
+- `RequiredWithout` is unchanged: one filled field is still enough for the whole group.
+
+### Migration guide
+
+**Affects you if** two or more fields in the same rules group name the same field in `RequiredIf`. A dependency named by only one field behaves as before.
+
+```go
+rules := map_validator.BuildRoles().
+    SetRule("card", map_validator.Str().Nullable()).
+    SetRule("cvv", map_validator.Str().WithRequiredIf("card")).
+    SetRule("expiry", map_validator.Str().WithRequiredIf("card")).
+    Done()
+// payload: {"card": "visa", "cvv": "123"}
+// before: accepted, expiry silently missing
+// after:  if field 'card' is filled you need to put value in [expiry] field also
+```
+
+- If every field is needed, keep the rules and make sure clients send all of them.
+- If a field is optional, replace its `WithRequiredIf(...)` with `Nullable()`, or give it a `Default(v)`. A default fills only its own field; it used to satisfy the whole group.
+- If you relied on "at least one of these", no rule does that for a filled dependency. Make the fields `Nullable()` and check them in your handler after `Bind()`.
+
+These rule changes also work on v0.0.50, so you can deploy them before upgrading.
+
 ## [v0.0.50]
 
 **BREAKING: v0.0.50 rejects some input that v0.0.49 accepts.** Validation results
