@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to incremental patch versioning (`v0.0.x`).
 
+## [Unreleased]
+
+Documentation and project maintenance only. The library behaves the same as v0.0.50.
+
+### Fixed
+
+- Corrected the documentation to match how the library behaves.
+
+### Internal
+
+- Pull requests are tested on Go 1.20 and the latest stable Go, and the run summary shows test coverage.
+- Merging to `main` no longer publishes a version. A maintainer starts each release, which needs passing tests and a `CHANGELOG.md` entry.
+- Security vulnerabilities are now reported privately on GitHub, with email as a fallback (see `SECURITY.md`).
+
 ## [v0.0.50]
 
 **BREAKING: v0.0.50 rejects some input that v0.0.49 accepts.** Validation results
