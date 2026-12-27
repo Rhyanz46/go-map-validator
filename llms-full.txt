@@ -87,7 +87,7 @@ if errors.As(err, &ve) {
 
 - `ValidationErrors{Errors []*FieldError; Truncated bool}`, `FieldError{Path string; Code ErrorCode; Err error}`.
 - Paths: `address.city`, `items[2].name`, `tags[1]`; unusual keys are quoted: `["x.y"]`.
-- One error per field or list element. `RequiredIf` / `RequiredWithout` report one error per dependency, on the first dependent field, so a path can appear twice.
+- One error per field or list element. `RequiredIf` / `RequiredWithout` report one error per dependency, so a path can appear twice. `RequiredIf` puts it on the first missing field, `RequiredWithout` on the first dependent field.
 - `maxErrors <= 0` means `DefaultMaxErrors` (100). `Truncated` is true when there were more.
 - Manipulators and `UniqueFrom` are skipped once a value fails validation. `ListRules.Unique` is skipped only for a list that has an invalid element.
 - `err.Error()` is the first message, the same text `RunValidate` returns.
@@ -319,7 +319,7 @@ Rules:
 - Element constraints (`Min`, `Max`, `MinTime`, `MaxTime`, `Regex`, `Enum`, `UUID`, `Email`, `IPv4`) belong to the inner rule.
 - Container size constraints chain after `List(...)` via `.WithMin` / `.WithMax` / `.Between`.
 - `CustomMsg` on the inner rule (e.g. `Str().WithMax(3).WithMsg(CustomMsg{OnMax: ...})`) propagates to element-level errors with `${actual_length}` / `${expected_max_length}`. If the element has no limit of its own, `OnMin`/`OnMax` describe the item count instead.
-- `List(elem).Nullable()` makes the list optional; a `null` element is still an error. `List(elem.Nullable())` (or `ListRules{NullableItems: true}`) also allows `null` elements; bind them to pointers, e.g. `[]*int`. `ListOfObject` never allows `null` items.
+- `List(elem).Nullable()` makes the list optional; a `null` element is still an error. `List(elem.Nullable())` (or `ListRules{NullableItems: true}`) also allows `null` elements; bind them to pointers, e.g. `[]*int`. `List(Int().Default(1))` replaces `null` elements with 1; `List(Int()).Default([]int{1})` is the default of the whole list. `ListOfObject` never allows `null` items.
 - `List(Any())` requires a list but leaves elements free (mixed types and `null` pass). Limits chained after `List(...)` and `ListRules{Unique: true}` apply; `Min`/`Max` on the inner `Any()` are ignored.
 - Bind to typed slices: `[]string`, `[]int`, `[]uuid.UUID`, `[]float64`, `[]time.Time` all work — JSON unmarshal handles type conversion via TextUnmarshaler.
 
@@ -412,7 +412,7 @@ This applies at **every nesting depth**, not only top-level. A field at level 3 
 Replaced at error time:
 
 - `${field}` — field name
-- `${expected_type}` — rule's expected `reflect.Kind` (for a non-numeric JSON or form value, every numeric rule shows as `int`)
+- `${expected_type}` — rule's expected `reflect.Kind` (for a non-numeric JSON or form value, every integer rule shows as `int`; float rules show `float64` / `float32`)
 - `${actual_type}` — incoming value's `reflect.Kind`
 - `${actual_length}` — actual length (string rune count / numeric value, fraction cut off / slice count)
 - `${expected_min_length}` — rule's Min

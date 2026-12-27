@@ -173,6 +173,9 @@ type wrapperRunState struct {
 	// set only by RunValidateAll; path is the location of this scope
 	errs *errorCollector
 	path *pathNode
+
+	// inDefault is set while checking a Default, whose errors are rule mistakes
+	inDefault bool
 }
 
 func newWrapperRunState() *wrapperRunState {
@@ -319,6 +322,12 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 		}
 	}
 
+	if res != nil && data[key] == nil {
+		// The value is a Default, so an error inside it is a mistake in the rules.
+		state = state.scope(nil)
+		state.inDefault = true
+	}
+
 	// nested object — a rule that also carries List belongs to the
 	// list-item branch below, where Object supplies the item rules
 	if rule.Object != nil && rule.List == nil && res != nil {
@@ -357,7 +366,7 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 			// symmetric guard for a rule carrying both Object and ListObject
 			return nil, state.fail(path, buildErrorMessage(CodeInvalidType, key, "is not valid list object"))
 		}
-		var manipulated []interface{}
+		manipulated := make([]interface{}, 0, len(listRes))
 		errCount := state.errorCount()
 		for index, xRes := range listRes {
 			if m, ok := xRes.(map[string]interface{}); ok {
@@ -412,7 +421,11 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 				if _, err := validate(key, tmpPayload, tmpRule, fromJSONEncoder); err != nil {
 					if tmpRule.Type == reflect.Invalid && CodeOf(err) == CodeInvalidRule {
 						// the rule expects an object, so the item is what is wrong
-						err = withCode(CodeInvalidType, err)
+						if rule.CustomMsg.OnTypeNotMatch != nil {
+							err = withCode(CodeInvalidType, err)
+						} else {
+							err = buildErrorMessage(CodeInvalidType, key, "is not valid object")
+						}
 					}
 					if err = state.fail(path.item(index), err); err != nil {
 						return nil, err
@@ -622,6 +635,9 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		if !ok {
 			return nil, buildErrorMessage(CodeInvalidType, field, "is not valid list object")
 		}
+		for index, it := range s {
+			s[index] = toItemObject(it, validator.ListObject)
+		}
 		return s, nil
 	}
 
@@ -702,6 +718,8 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 			// ensure elements are objects for Object rules
 			if validator.Object != nil {
 				for index, it := range sliceDataX {
+					it = toItemObject(it, validator.Object)
+					sliceDataX[index] = it
 					if _, ok := it.(map[string]interface{}); !ok {
 						err := buildErrorMessage(CodeInvalidType, field, "is not valid list object")
 						if err = onItemError(index, err); err != nil {
@@ -725,8 +743,9 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 				continue
 			}
 			// Only date rules return converted elements; other lists keep the
-			// original ones. sliceDataX is a copy, so the input does not change.
-			if validator.isTimeRule() {
+			// original ones, except for a null item with a default. sliceDataX
+			// is a copy, so the input does not change.
+			if validator.isTimeRule() || it == nil {
 				sliceDataX[index] = converted
 			}
 		}
@@ -1007,8 +1026,14 @@ func validateListElement(it interface{}, validator Rules, elementKind reflect.Ki
 		elementMinPtr = lr.ListRules.Min
 		elementMaxPtr = lr.ListRules.Max
 		nullable = lr.ListRules.NullableItems
+		if def := lr.ListRules.itemDefault; it == nil && nullable && def != nil && !validator.NilIfNull {
+			// checked like any other element, so its limits apply as well
+			res, err := validateListElement(def, validator, elementKind, dataFrom, field)
+			return res, asRuleError(err)
+		}
 	}
 	tmpRule := validator
+	tmpRule.IfNull = nil // the default of the list, not of its elements
 	tmpRule.List = nil
 	tmpRule.ListObject = nil
 	tmpRule.Object = nil
@@ -1317,6 +1342,28 @@ func toInterfaceSlice(slice interface{}) ([]interface{}, bool) {
 	}
 
 	return ret, true
+}
+
+// toItemObject converts a list item such as a struct or map[string]string to
+// map[string]interface{}, as NestedObject does for a single value. Any other item
+// is returned as it is.
+func toItemObject(item interface{}, wrapper RulesWrapper) interface{} {
+	if _, ok := item.(map[string]interface{}); ok {
+		return item
+	}
+	v := reflect.ValueOf(item)
+	if v.Kind() == reflect.Ptr {
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Map && v.Kind() != reflect.Struct {
+		return item
+	}
+	object, err := toMapStringInterface(item)
+	if err != nil || object == nil {
+		return item
+	}
+	restoreTimes(object, item, wrapper)
+	return object
 }
 
 func toMapStringInterface(data interface{}) (map[string]interface{}, error) {

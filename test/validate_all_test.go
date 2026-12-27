@@ -97,7 +97,7 @@ func TestRunValidateAllCollectsNestedErrors(t *testing.T) {
 		"items[0].name: we need 'name' field",
 		"items[0].qty: the field 'qty' should be at least 1",
 		"items[2].name: the field 'name' should be 'string'",
-		"items[3]: the field 'items' should be 'invalid'",
+		"items[3]: the field 'items' is not valid object",
 		"tags[1]: the field 'tags' should have at most 3 characters",
 		"tags[2]: the field 'tags' should be string",
 	)

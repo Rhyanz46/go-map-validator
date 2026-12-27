@@ -249,7 +249,7 @@ if errors.As(err, &ve) {
 ```
 
 - **Paths** look like `address.city`, `items[2].name` and `tags[1]`. A key that is empty or contains a dot, bracket, quote, backslash, space or control character is quoted: `["x.y"]`.
-- **One error per field or list element**, not one per broken constraint. A conditional rule (`RequiredIf`, `RequiredWithout`) reports one error per dependency, on the first field that could satisfy it, so a path can appear twice.
+- **One error per field or list element**, not one per broken constraint. A conditional rule (`RequiredIf`, `RequiredWithout`) reports one error per dependency, so a path can appear twice. `RequiredIf` puts it on the first missing field, `RequiredWithout` on the first field that could satisfy it.
 - **The limit** is the last argument; zero or less means `DefaultMaxErrors` (100). `ve.Truncated` is true when there were more errors.
 - **Manipulators and `UniqueFrom` are skipped** once a value fails validation, so fixing those errors can bring up new ones. `ListRules.Unique` is skipped only for a list that has an invalid element.
 - **`err.Error()`** is the message of the first error, the same text `RunValidate` returns. `errors.Is` and `errors.As` look at every collected error.
@@ -478,7 +478,7 @@ Supported fields in `CustomMsg`:
 Message variables:
 
 - `${field}`: nama field yang divalidasi (key pada rules).
-- `${expected_type}`: tipe yang diharapkan (hasil `reflect.Kind.String()` dari rules). Untuk nilai JSON/form yang bukan angka, semua rule angka tampil sebagai `int`.
+- `${expected_type}`: tipe yang diharapkan (hasil `reflect.Kind.String()` dari rules). Untuk nilai JSON/form yang bukan angka, semua rule bilangan bulat tampil sebagai `int`, dan rule float tampil dengan tipenya sendiri (`float64` / `float32`).
 - `${actual_type}`: tipe aktual dari nilai yang diterima.
 - `${actual_length}`: panjang aktual (string: jumlah rune; angka: nilai numerik yang dibandingkan, pecahan dipotong; slice: jumlah elemen).
 - `${expected_min_length}`: nilai/ukuran minimum yang diharapkan (`Min`).

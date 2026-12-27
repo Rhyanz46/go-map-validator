@@ -1,6 +1,7 @@
 package test
 
 import (
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -129,7 +130,7 @@ func TestV0054_ValidateValueChecksObjects(t *testing.T) {
 				} else if err != nil {
 					t.Fatal(err)
 				}
-				if same := reflect.DeepEqual(got, tc.want); !same && !(label == "empty list" && reflect.ValueOf(got).Len() == 0) {
+				if same := reflect.DeepEqual(got, tc.want); !same {
 					t.Fatalf("got %#v, want %#v", got, tc.want)
 				}
 			})
@@ -164,4 +165,87 @@ func TestV0054_FloatTypeName(t *testing.T) {
 	v51WantErr(t, err, "float64")
 	checkAll(t, one(mv.List(mv.Float64())), obj{"f": arr{"x"}}, "f[0]: the field 'f' should be float64")
 	checkAll(t, one(mv.List(mv.Int())), obj{"f": arr{"x"}}, "f[0]: the field 'f' should be integer")
+}
+
+func TestV0054_ItemAndListDefaults(t *testing.T) {
+	day := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	for label, tc := range map[string]struct {
+		rule mv.Rules
+		data interface{}
+		want string
+		code mv.ErrorCode
+	}{
+		"null item, list default":      {mv.List(mv.Int().Nullable()).Default([]int{7}), arr{nil, 1}, "[<nil> 1]", ""},
+		"null item, date list default": {mv.List(mv.Date().Nullable()).Default([]time.Time{day}), arr{nil}, "[<nil>]", ""},
+		"missing list, list default":   {mv.List(mv.Int().Nullable()).Default([]int{7}), nil, "[7]", ""},
+		"list default inside List":     {mv.List(mv.Str().Default([]string{"a"})), nil, "[a]", ""},
+		"item default":                 {mv.List(mv.Int().WithMin(5).Default(7)), arr{nil, 6}, "[7 6]", ""},
+		"item default, missing list":   {mv.List(mv.Int().Default(7)), nil, "<nil>", ""},
+		"item and list default":        {mv.List(mv.Int().Default(7)).Default([]int{1}), arr{nil}, "[7]", ""},
+		"item default below its limit": {mv.List(mv.Int().WithMin(5).Default(1)), arr{nil}, "", mv.CodeInvalidRule},
+		"no null items":                {mv.List(mv.Int()).Default([]int{7}), arr{nil}, "", mv.CodeRequired},
+	} {
+		t.Run(label, func(t *testing.T) {
+			got, err := mv.ValidateValue(tc.data, tc.rule, mv.FromMapString)
+			if mv.CodeOf(err) != tc.code || (err == nil && fmt.Sprint(got) != tc.want) {
+				t.Fatalf("got %v, %v (%s)", got, err, mv.CodeOf(err))
+			}
+		})
+	}
+}
+
+func TestV0054_ObjectDefaultErrorsAreRuleErrors(t *testing.T) {
+	user := mv.BuildRoles().SetRule("name", mv.Str().WithMin(2)).Done()
+	deep := mv.BuildRoles().SetRule("u", mv.NestedObject(user)).Done()
+	for label, rule := range map[string]mv.Rules{
+		"object":      mv.NestedObject(user).Default(obj{"name": "a"}),
+		"deep object": mv.NestedObject(deep).Default(obj{"u": obj{"name": "a"}}),
+		"list":        mv.ListOfObject(user).Default(arr{obj{"name": "a"}}),
+		"null item":   mv.ListOfObject(user).Default(arr{nil}),
+		"count":       mv.ListOfObject(user).WithMin(1).Default(arr{}),
+	} {
+		t.Run(label, func(t *testing.T) {
+			first, all := runBoth(t, one(rule), obj{}, 0)
+			if mv.CodeOf(first) != mv.CodeInvalidRule || collected(t, all).Errors[0].Code != mv.CodeInvalidRule {
+				t.Fatalf("got %v, %v", first, all)
+			}
+		})
+	}
+	// the same mistake in the data stays a data error
+	first, _ := runBoth(t, one(mv.NestedObject(user).Default(obj{"name": "ab"})), obj{"f": obj{"name": "a"}}, 0)
+	if mv.CodeOf(first) != mv.CodeTooShort {
+		t.Fatal(first)
+	}
+}
+
+func TestV0054_ObjectListItems(t *testing.T) {
+	type named map[string]interface{}
+	type person struct {
+		Name string `json:"name"`
+	}
+	user := mv.BuildRoles().SetRule("name", mv.Str().WithMin(2)).Done()
+	for _, rule := range []mv.Rules{mv.ListOfObject(user), mv.List(mv.NestedObject(user))} {
+		for _, items := range []interface{}{
+			[]map[string]string{{"name": "ab"}}, []named{{"name": "ab"}}, []person{{"ab"}}, []*person{{"ab"}},
+		} {
+			got, err := mv.ValidateValue(items, rule, mv.FromMapString)
+			if err != nil || !reflect.DeepEqual(got, arr{obj{"name": "ab"}}) {
+				t.Fatalf("%T: got %v, %v", items, got, err)
+			}
+		}
+		if _, err := mv.ValidateValue([]*person{nil}, rule, mv.FromMapString); mv.CodeOf(err) != mv.CodeInvalidType {
+			t.Fatal(err)
+		}
+		if _, err := mv.ValidateValue([]person{{"a"}}, rule, mv.FromMapString); mv.CodeOf(err) != mv.CodeTooShort {
+			t.Fatal(err)
+		}
+		op, err := mv.NewValidateBuilder().SetRules(one(rule)).Load(obj{"f": arr{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		extra, err := op.RunValidate()
+		if err != nil || !reflect.DeepEqual(extra.GetData(), obj{"f": arr{}}) {
+			t.Fatalf("got %#v, %v", extra.GetData(), err)
+		}
+	}
 }
