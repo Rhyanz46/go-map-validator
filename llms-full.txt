@@ -6,7 +6,7 @@
 
 Declarative validation for Go `map[string]interface{}` and HTTP JSON / multipart payloads. Key properties:
 
-- **Framework-agnostic** — works with net/http, gin, echo, fiber. The library only depends on `net/http` and `github.com/google/uuid`.
+- **Framework-agnostic** — works with net/http, gin, echo, fiber. Fiber has no `*http.Request`: decode the body to a map and use `Load`, or convert the request with its net/http adaptor. The library only depends on the standard library and `github.com/google/uuid`.
 - **Composable** — rules build via a fluent builder, support nested objects and list-of-objects.
 - **Safe for concurrent shared use** — a rules value can be declared as a package-level variable and reused across handlers and goroutines (since v0.0.41).
 - **Struct binding** — validated data binds back to typed structs via JSON tags.
@@ -61,7 +61,7 @@ var dto CreateUser
 if err := extra.Bind(&dto); err != nil { return err }
 ```
 
-Use the 5-step form when you need `GetFilledField()` / `GetNullField()` / `GetData()` between validation and bind, or when you have custom post-processing. Extension lifecycle hooks run under `ValidateJSON` as well — it composes the same `LoadJsonHttp` + `RunValidate` internally.
+Use the 5-step form when you need `GetFilledField()` / `GetNullField()` / `GetData()` between validation and bind, or when you have custom post-processing. Extensions also need this form: `ValidateJSON` creates its own builder and cannot register one.
 
 ---
 
@@ -91,7 +91,7 @@ Each returns a `Rules` value. Chain with `.WithMax()`, `.Nullable()`, etc.
 
 ```go
 func (r Rules) Nullable() Rules              // sets Null = true
-func (r Rules) Default(v interface{}) Rules  // sets IfNull = v
+func (r Rules) Default(v interface{}) Rules  // sets IfNull = v and Null = true
 func (r Rules) WithMin(n int64) Rules        // sets Min
 func (r Rules) WithMax(n int64) Rules        // sets Max
 func (r Rules) Between(min, max int64) Rules // sets both
@@ -116,7 +116,7 @@ func (r Rules) WithRequiredWithout(fields ...string) Rules // required when thes
 
 ### Integer family coercion
 
-JSON numbers decode as `float64` within float64's exact range; integer literals beyond 2^53 are preserved as `int64` end-to-end, so large IDs never lose precision. When rules expect any integer kind (`reflect.Int`, `Int8`..`Int64`, `Uint`..`Uint64`, `Float32`, `Float64`), the validator accepts whole numbers from JSON and rejects fractional values (`2.5` fails an `Int()` rule). No manual conversion needed.
+JSON numbers decode as `float64` within float64's exact range; integer literals beyond 2^53 are preserved as `int64`, so large IDs bound to an `int64` field keep their precision. Integers beyond the `int64` range fall back to `float64` and are rounded. When rules expect any integer kind (`reflect.Int`, `Int8`..`Int64`, `Uint`..`Uint64`), the validator accepts whole numbers from JSON and rejects fractional values (`2.5` fails an `Int()` rule). `Float32` and `Float64` rules accept both. No manual conversion needed.
 
 Example: rule `Int()` accepts JSON `"port": 80` (float64 under the hood) as valid int.
 
@@ -159,13 +159,14 @@ Example: rule `Int()` accepts JSON `"port": 80` (float64 under the hood) as vali
 ### Unique
 
 - `Unique: []string{"other_field"}` — value must differ from `other_field`.
-- Checked after all fields validate individually.
+- Checked after all fields validate individually and manipulators have run.
 - Does NOT mean "globally unique in DB". That's business logic, not format.
 
 ### RequiredIf / RequiredWithout
 
 - `RequiredIf: []string{"x"}` — field required when `x` is present (non-null).
 - `RequiredWithout: []string{"x"}` — field required when `x` is absent (null).
+- If several fields name the same `x`, filling one of them satisfies the check for all of them.
 - Evaluated after all fields in the same scope resolve.
 
 ### Strict mode
@@ -204,7 +205,7 @@ rules := map_validator.BuildRoles().
     Done()
 ```
 
-Payload must be a JSON array of objects. Sending a single object yields `"field 'goods' is not valid list object"`.
+Payload must be a JSON array of objects. Sending a single object yields `"the field 'goods' is not valid list object"`.
 
 ### Primitive List — preferred style: `List(elem)`
 
@@ -283,9 +284,9 @@ type Req struct {
     Tags  []string `json:"tags"`
 }
 
-rules := BuildRoles().SetRule("title", Str()).Done() // tags NOT declared
+rules := map_validator.BuildRoles().SetRule("title", map_validator.Str()).Done() // tags NOT declared
 
-req, _ := ValidateJSON[Req](r, rules)
+req, _ := map_validator.ValidateJSON[Req](r, rules)
 // req.Tags == nil  ← stripped silently
 ```
 
@@ -293,7 +294,7 @@ req, _ := ValidateJSON[Req](r, rules)
 
 **For AI agents**: always check that every field in the target struct (with its JSON tag) has a corresponding `SetRule(...)`. If the field is a slice → `List(elem)`. If heterogeneous → `Any()` or `Any().Nullable()`. If unsure whether the user wants the field bound at all → ASK.
 
-This applies at **every nesting depth**, not only top-level. A field at level 3 (`items[].metadata.X`) without its rule is also stripped.
+This applies at **every nesting depth**, not only top-level. A field at level 3 (`items[].metadata.X`) without its rule is also stripped. One exception: a `NestedObject` whose rules group has no rules at all keeps every key, so declare at least one rule in it.
 
 ---
 
@@ -313,9 +314,9 @@ This applies at **every nesting depth**, not only top-level. A field at level 3 
 Replaced at error time:
 
 - `${field}` — field name
-- `${expected_type}` — rule's expected `reflect.Kind`
+- `${expected_type}` — rule's expected `reflect.Kind` (for a non-numeric JSON or form value, every numeric rule shows as `int`)
 - `${actual_type}` — incoming value's `reflect.Kind`
-- `${actual_length}` — actual length (string rune count / numeric value / slice count)
+- `${actual_length}` — actual length (string rune count / numeric value, fraction cut off / slice count)
 - `${expected_min_length}` — rule's Min
 - `${expected_max_length}` — rule's Max
 - `${unique_origin}` — origin field of the unique check
@@ -341,7 +342,7 @@ map_validator.StrEnum("active", "inactive", "pending").WithMsg(map_validator.Cus
 })
 ```
 
-Null errors and RequiredIf / RequiredWithout messages are not yet customizable.
+Not yet customizable: null errors, RequiredIf / RequiredWithout errors, unknown-key errors in strict mode, and format errors from `Email`, `UUID`, IPv4, and object rules.
 
 ---
 
@@ -364,6 +365,7 @@ Rules for manipulators:
 - Run **after** validation, **before** `Bind`.
 - Must be pure (no I/O, no DB, no side effects).
 - Return `(result, nil)` on success, `(nil, err)` to abort validation.
+- Match keys in their own rules group only. For nested objects and list items, call `SetManipulator` on the inner rules.
 
 ---
 
@@ -382,7 +384,7 @@ type ExtensionType interface {
 }
 ```
 
-Register via `NewValidateBuilder().AddExtension(ext).SetRules(rules)`. Extension hooks run under `ValidateJSON` too.
+Register via `NewValidateBuilder().AddExtension(ext).SetRules(rules)`. Extensions cannot be used with `ValidateJSON`; load with `LoadJsonHttp`, then call `RunValidate` and `Bind`.
 
 Use cases: normalize cross-field input, convert multipart form strings to numbers, enrich data with cross-cutting rules.
 
@@ -391,7 +393,7 @@ Use cases: normalize cross-field input, convert multipart form strings to number
 ## Error Sentinels
 
 - `ErrNoRules` — returned from `Load*` when no rules were set.
-- `ErrInvalidJsonFormat` — returned from `LoadJsonHttp` when body isn't valid JSON, or when anything but whitespace follows the first JSON value (e.g. `{...}{...}`).
+- `ErrInvalidJsonFormat` — returned from `LoadJsonHttp` when the body isn't a valid JSON object (a top-level array also fails), or when anything but whitespace follows the first JSON value (e.g. `{...}{...}`).
 - `ErrUnsupportType` — returned from `LoadFormHttp` for compound rules (`Object`, `ListObject`, `List`, `AnonymousObject`) and any `Type` other than string, bool, or a numeric kind.
 
 Validation errors are regular `error` values with human-readable text. Current behavior returns the first encountered error; multi-error aggregation is on the roadmap.
@@ -404,7 +406,7 @@ Empty rules returned `ErrNoRules` at `Load*` time, not at `SetRules` time. (`Set
 
 ## Behavior Contracts (AI must know)
 
-1. **JSON numbers decode as `float64`**, except integers beyond 2^53, which stay `int64`. Integer-family rules accept both — no manual conversion.
+1. **JSON numbers decode as `float64`**, except integers beyond 2^53, which stay `int64` (up to the `int64` range). Integer-family rules accept both — no manual conversion.
 2. **`LoadFormHttp` coerces scalar values.** Numeric and boolean strings are parsed for `Int` / `Float64` / `Bool` rules; unparseable values fail the type check.
 3. **Email validation is lenient**, not RFC-compliant: it only rejects clearly broken addresses (see [Email](#email)). Use regex for stricter rules.
 4. **Error order is deterministic.** Rule keys are validated in sorted order, and strict-mode unknown-key errors are reported first.
@@ -627,7 +629,7 @@ All v0.0.41 and v0.0.43 changes are additive on the public API.
 - Multipart file size limits / image resolution checks.
 - OpenAPI spec generator extension.
 - Multi-validator per field (e.g. IPv4 + UUID combined).
-- Custom messages for null errors and RequiredWithout/If.
+- Custom messages for null, RequiredWithout/If, strict-mode, and format (`Email`, `UUID`, IPv4, object) errors.
 
 If the user asks for one of these features, explain it's not yet supported and suggest the roadmap item or the workaround (manipulator, extension, or service-layer check).
 
@@ -638,7 +640,9 @@ If the user asks for one of these features, explain it's not yet supported and s
 ```
 ┌─────────────────────────────────────────────────────────────────┐
 │ Validate HTTP JSON: map_validator.ValidateJSON[T](r, rules)     │
-│ Validate map:       builder.Load(m).RunValidate().Bind(&dst)    │
+│ Validate map:       op, err := builder.Load(m)                  │
+│                     extra, err := op.RunValidate()              │
+│                     err = extra.Bind(&dst)                      │
 │ Build rules:        BuildRoles().SetRule(k, rule).Done()         │
 │ Share rules:        package-level var, safe for concurrency      │
 │                                                                  │
