@@ -90,6 +90,8 @@ func buildMessage(msg string, meta MessageMeta) error {
 	uniqueTargetVar := "${unique_target}"
 	actualValueVar := "${actual_value}"
 	enumValuesVar := "${enum_values}"
+	expectedMinTimeVar := "${expected_min_time}"
+	expectedMaxTimeVar := "${expected_max_time}"
 	if strings.Contains(msg, fieldVar) {
 		if meta.Field != nil {
 			v := *meta.Field
@@ -137,6 +139,13 @@ func buildMessage(msg string, meta MessageMeta) error {
 			v := *meta.UniqueTarget
 			msg = strings.ReplaceAll(msg, uniqueTargetVar, v)
 		}
+	}
+	// before the actual value, so input text is never treated as a placeholder
+	if meta.ExpectedMinTime != nil {
+		msg = strings.ReplaceAll(msg, expectedMinTimeVar, *meta.ExpectedMinTime)
+	}
+	if meta.ExpectedMaxTime != nil {
+		msg = strings.ReplaceAll(msg, expectedMaxTimeVar, *meta.ExpectedMaxTime)
 	}
 	if strings.Contains(msg, actualValueVar) {
 		if meta.ActualValue != nil {
@@ -454,6 +463,10 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		return nil, nil
 	}
 
+	if err := checkTimeRule(validator, field); err != nil {
+		return nil, err
+	}
+
 	// Any() short-circuit: skip all type/format/range checks. The field is
 	// already known to be present (null check above passed), so we return
 	// the value verbatim for downstream Bind. List(Any()) is not short-circuited:
@@ -496,6 +509,7 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		!validator.UUIDToString &&
 		!validator.IPv4OptionalPrefix &&
 		!validator.Email &&
+		!validator.isTimeRule() &&
 		validator.Enum == nil &&
 		validator.Object == nil &&
 		validator.ListObject == nil &&
@@ -578,7 +592,7 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 			elementMinPtr = lr.ListRules.Min
 			elementMaxPtr = lr.ListRules.Max
 		}
-		for _, it := range sliceDataX {
+		for i, it := range sliceDataX {
 			tmpRule := validator
 			tmpRule.List = nil
 			tmpRule.ListObject = nil
@@ -671,8 +685,14 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 			}
 
 			// Recursive validation for each element
-			if _, err := validateValueInternal(it, tmpRule, dataFrom, field); err != nil {
+			converted, err := validateValueInternal(it, tmpRule, dataFrom, field)
+			if err != nil {
 				return nil, err
+			}
+			// Only date rules return converted elements; other lists keep the
+			// original ones. sliceDataX is a copy, so the input does not change.
+			if validator.isTimeRule() {
+				sliceDataX[i] = converted
 			}
 		}
 		if err := validateListContainer(sliceDataX, validator, field); err != nil {
@@ -805,11 +825,23 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		result = stringIp
 	}
 
+	if validator.isTimeRule() {
+		t, err := validateTimeValue(data, validator, dataFrom, field)
+		if err != nil {
+			return nil, err
+		}
+		result = t
+	}
+
 	// legacy ListObject fallback occurs via early list handling
 	if validator.AnonymousObject || validator.Object != nil {
 		res, err := toMapStringInterface(data)
 		if err != nil {
 			return nil, buildErrorMessage(field, "is not valid object")
+		}
+		// every source needs this: a Default can hold time.Time values
+		if validator.Object != nil {
+			restoreTimes(res, data, validator.Object)
 		}
 		return res, nil
 	}
@@ -937,10 +969,10 @@ func validateListContainer(items []interface{}, validator Rules, field string) e
 	// List(elem) moves the element's CustomMsg to this rule. When the element has
 	// its own limit, OnMin/OnMax describe that limit, not the item count.
 	countMsg := validator.CustomMsg
-	if hasListRules && lr.ListRules.Min != nil {
+	if (hasListRules && lr.ListRules.Min != nil) || validator.MinTime != nil {
 		countMsg.OnMin = nil
 	}
-	if hasListRules && lr.ListRules.Max != nil {
+	if (hasListRules && lr.ListRules.Max != nil) || validator.MaxTime != nil {
 		countMsg.OnMax = nil
 	}
 	// list-size Min/Max come from outer rule (container size)
@@ -948,6 +980,9 @@ func validateListContainer(items []interface{}, validator Rules, field string) e
 		return err
 	}
 	// enforce element uniqueness when declared via ListRules.Unique
+	if hasListRules && lr.ListRules.Unique && validator.isTimeRule() {
+		items = timeKeys(items)
+	}
 	if hasListRules && lr.ListRules.Unique && hasDuplicates(items) {
 		if validator.CustomMsg.OnUnique != nil {
 			return buildMessage(*validator.CustomMsg.OnUnique, MessageMeta{Field: &field})

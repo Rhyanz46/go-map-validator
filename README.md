@@ -70,6 +70,7 @@ _ = result.Bind(&dto2)
 - Validate map by keys and HTTP JSON/multipart (file upload supported).
 - Types via `reflect.Kind` with nullable fields (`Null`) and default (`IfNull`).
 - `Enum`, `RegexString`, `Email`, `UUID`/`UUIDToString`.
+- Dates: `Date()`, `DateTime()`, `UnixTime()` bind to `time.Time`. See [Dates and Times](#dates-and-times).
 - IPv4 validators: `IPV4`, `IPV4Network` (.0 network), `IPv4OptionalPrefix` (CIDR optional).
 - `Min`/`Max` — string length, numeric value, or item count for slices/lists (including `ListObject` and chained format rules).
 - Nested object (`Object`) and list of object (`ListObject`).
@@ -305,7 +306,7 @@ SetRule("emails", map_validator.List(map_validator.Email()))               // va
 SetRule("scores", map_validator.List(map_validator.Int().Between(0,100)).WithMax(10)) // up to 10 ints, 0..100 each
 ```
 
-`List(...)` accepts `Str()`, `Int()`, `Int64()`, `Float64()`, `Bool()`, `Email()`, `UUID()`, `IPv4()`, `StrEnum(...)`, `IntEnum(...)`, and `Any()` as element rules. Element regex (`Str().Regex(p)`) and custom messages (`.WithMsg(CustomMsg{OnMax:...})`) also work — the message receives `${field}`, `${actual_length}`, `${expected_max_length}` for the failing element. If the element has no limit of its own, `OnMin`/`OnMax` describe the item count instead.
+`List(...)` accepts `Str()`, `Int()`, `Int64()`, `Float64()`, `Bool()`, `Email()`, `UUID()`, `IPv4()`, `Date()`, `DateTime()`, `UnixTime()`, `StrEnum(...)`, `IntEnum(...)`, and `Any()` as element rules. Element regex (`Str().Regex(p)`) and custom messages (`.WithMsg(CustomMsg{OnMax:...})`) also work — the message receives `${field}`, `${actual_length}`, `${expected_max_length}` for the failing element. If the element has no limit of its own, `OnMin`/`OnMax` describe the item count instead.
 
 ### `Any()` — passthrough escape hatch
 
@@ -329,6 +330,7 @@ SetRule("events", map_validator.List(map_validator.Any()).WithMax(100)) // a lis
 | Scenario | Use |
 |---|---|
 | Array of strings/ints/UUIDs/emails | `List(elem)` |
+| Date or time | `Date()`, `DateTime()`, `UnixTime()` |
 | Array with mixed or unvalidated items | `List(Any())` |
 | Heterogeneous metadata, third-party payload | `Any()` |
 | Field has known nested shape | `NestedObject(rules)` |
@@ -338,6 +340,44 @@ SetRule("events", map_validator.List(map_validator.Any()).WithMax(100)) // a lis
 ### Whitelist behavior is consistent across all nesting levels
 
 The strip applies at every nesting depth. A field at level 3 (e.g. `items[].metadata.leaked_field`) without a corresponding rule is dropped just like a top-level field. This keeps mass-assignment protection consistent across deep request shapes.
+
+## Dates and Times
+
+```go
+type Event struct {
+    Day      time.Time   `json:"day"`
+    At       time.Time   `json:"at"`
+    End      *time.Time  `json:"end"`
+    Holidays []time.Time `json:"holidays"`
+}
+
+minDay := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+rules := map_validator.BuildRoles().
+    SetRule("day", map_validator.Date().WithMinTime(minDay)).           // "2026-01-02"
+    SetRule("at", map_validator.UnixTime()).                            // 1767312000
+    SetRule("end", map_validator.DateTime().Nullable()).                // "2026-01-02T17:00:00+07:00"
+    SetRule("holidays", map_validator.List(map_validator.Date()).WithMax(10)).
+    Done()
+
+event, err := map_validator.ValidateJSON[Event](r, rules)
+```
+
+| Constructor | Accepts | Result |
+|---|---|---|
+| `Date()` | `YYYY-MM-DD` | that day at midnight UTC |
+| `DateTime()` | RFC3339 text; the offset is required | the same instant in UTC |
+| `UnixTime()` | whole seconds, not milliseconds; a number in JSON, digits in a form | that instant in UTC |
+
+- Bind to `time.Time`, or to `*time.Time` for nullable fields. A `string` field receives RFC3339 text, and an integer field fails to bind. `GetData()` and manipulators also get a `time.Time`.
+- `WithMinTime(t)` and `WithMaxTime(t)` are inclusive. In a `List` they apply to each element. With `Date()` only the calendar day of `t` counts. With `UnixTime()` a limit keeps its fraction of a second but the value does not, so truncate a minimum to a whole second.
+- A limit is fixed when the rule is built. Do not use `time.Now()` in package-level rules; build the rule per request instead.
+- `WithMin`, `WithMax` and `Between` on a date rule return an error. After `List(...)` they limit the item count.
+- To accept several formats, set the flags together: `Rules{Date: true, UnixTime: true}`.
+- With `Load`, a value can also be a `time.Time`: `Date()` keeps its own calendar day and `UnixTime()` drops the fraction of a second. This works in nested maps, but not in a Go struct used as a nested object: its times become RFC3339 text, which `Date()` and `UnixTime()` reject. That text also drops the seconds of a zone offset such as `+07:07:12`, so pass a map with `time.Time` values instead. A `*time.Time` is rejected.
+- Years outside 0-9999 (in UTC) are rejected.
+- `UnixTime()` rejects fractions, except those too small for a float64 (for current times, about 0.1 microseconds or less): JSON decoding rounds them away first.
+- Custom messages: `OnTypeNotMatch` for a wrong format, `OnMin` and `OnMax` for time limits. All three have `${actual_value}`; `OnMin` has `${expected_min_time}` and `OnMax` has `${expected_max_time}`. Item count and `OnUnique` messages do not have these variables.
 
 ## Unique and Conditional Required
 
@@ -367,7 +407,8 @@ Message variables:
 - `${expected_max_length}`: nilai/ukuran maksimum yang diharapkan (`Max`).
 - `${unique_origin}`: nama field asal pada pengecekan unik.
 - `${unique_target}`: nama field target yang dibandingkan pada pengecekan unik.
-- `${actual_value}`: nilai aktual yang dikirim (tersedia di `OnEnumValueNotMatch`).
+- `${actual_value}`: nilai aktual yang dikirim (tersedia di `OnEnumValueNotMatch` serta `OnTypeNotMatch`, `OnMin`, `OnMax` untuk nilai tanggal; tidak untuk jumlah item list).
+- `${expected_min_time}` / `${expected_max_time}`: batas waktu dari `WithMinTime` / `WithMaxTime` (tersedia di `OnMin` / `OnMax` rule tanggal).
 - `${enum_values}`: daftar nilai enum yang diperbolehkan (tersedia di `OnEnumValueNotMatch`).
 
 ```go

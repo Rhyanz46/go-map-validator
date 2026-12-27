@@ -3,6 +3,7 @@ package map_validator
 import (
 	"mime/multipart"
 	"reflect"
+	"time"
 )
 
 type manipulator struct {
@@ -21,6 +22,8 @@ type MessageMeta struct {
 	UniqueTarget      *string
 	ActualValue       *string
 	EnumValues        *string
+	ExpectedMinTime   *string
+	ExpectedMaxTime   *string
 }
 
 type EnumField[T any] struct {
@@ -125,6 +128,14 @@ type Rules struct {
 	File               bool
 	RegexString        string
 	Unique             []string
+
+	// Date, DateTime and UnixTime return a time.Time in UTC. Set more than one
+	// to accept several formats. MinTime and MaxTime are inclusive.
+	Date     bool
+	DateTime bool
+	UnixTime bool
+	MinTime  *time.Time
+	MaxTime  *time.Time
 
 	RequiredWithout []string
 	RequiredIf      []string

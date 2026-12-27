@@ -539,6 +539,7 @@ if err != nil {
 
 **Short constructors yang tersedia:**
 - Type: `Str()`, `Int()`, `Int64()`, `Float64()`, `Bool()`, `Email()`, `UUID()`, `IPv4()`
+- Tanggal/waktu: `Date()` (`YYYY-MM-DD`), `DateTime()` (RFC3339), `UnixTime()` (detik) — hasilnya `time.Time` UTC; batasi dengan `.WithMinTime(t)` / `.WithMaxTime(t)`, bukan `.WithMin` / `.WithMax`
 - Enum: `StrEnum(items...)`, `IntEnum(items...)`
 - List/passthrough: `List(elem)`, `Any()`, `List(Any())` (wajib list, isi elemen bebas)
 - Nesting: `NestedObject(rules)`, `ListOfObject(rules)`
