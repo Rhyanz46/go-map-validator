@@ -5,6 +5,39 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to incremental patch versioning (`v0.0.x`).
 
+## [v0.0.51] - 2026-12-28
+
+A security and bug-fix release for two cases where input got past the rules. No
+exported API is removed or changes signature, but some input that v0.0.50 kept
+or accepted is now stripped or rejected. See Migration notes.
+
+### Fixed
+
+- **Nested objects with no rules strip undeclared keys.** `NestedObject(BuildRoles())` used to keep every key the client sent, so `{"o":{"evil":1}}` reached `GetData()` and `Bind()` unchanged. The result is now an empty object, `{"o":{}}`, just as undeclared keys are stripped when the group has rules. This covers required and optional objects, `Default(...)` values, any nesting depth, objects inside list items, recursive rules, and `Rules{Object: ...}` literals. `ListOfObject(BuildRoles())` already stripped its items. Strict groups still reject unknown keys.
+- **Forms reject NaN and infinity in number fields.** `LoadFormHttp` accepted `NaN`, so it passed `Float64().Between(1, 2)`, and `Inf` passed `Int()`. Every spelling of NaN and infinity (`nan`, `+Inf`, `-infinity`, ...) now fails like any other text that is not a number, with `should be 'int'` or your `CustomMsg.OnTypeNotMatch`. Numbers too large for `float64`, such as `1e999`, already failed this way, except when the rule also had a regex.
+- **NaN fails `Min` and `Max` with `Load(map)`.** It used to pass every limit, including element limits in lists. It now returns the usual min or max error, or your `CustomMsg.OnMin`/`OnMax`, where `${actual_length}` is `NaN`.
+
+### Internal
+
+- 10 regression tests in `test/bugfix_v0051_test.go`.
+
+### Migration notes
+
+- **If you used an empty `NestedObject` to accept any object**, its keys are now silently dropped. Say so explicitly instead:
+
+  ```go
+  // before
+  SetRule("metadata", map_validator.NestedObject(map_validator.BuildRoles()))
+
+  // after: must be an object, any keys
+  SetRule("metadata", map_validator.Rules{AnonymousObject: true})
+  ```
+
+  Use `Any()` if the value may be something other than an object. Both rules are unchanged. Do not set `Object` together with either flag: `Object` wins, and its undeclared keys are stripped. A manipulator on an empty `NestedObject` still runs, but its return value is now ignored, as it already was for groups with rules.
+- **If a form sends `NaN` or `Inf` on purpose**, declare the field as `Str()` and parse it yourself.
+- **With `Load(map)`, float rules without `Min` or `Max` still accept NaN**, and infinity is still compared with the limits as a number. Inside a `NestedObject`, both are still rejected with `is not valid object`.
+- For a number enum in a form, `NaN` and `Inf` are now reported as text that is not in the enum list; an integer enum used to say `should be 'int'`.
+
 ## [v0.0.50]
 
 **BREAKING: v0.0.50 rejects some input that v0.0.49 accepts.** Validation results
