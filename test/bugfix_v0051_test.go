@@ -1,9 +1,11 @@
 package test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"math"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -315,4 +317,93 @@ func TestV0051_Map_NaNWithoutBoundsUnchanged(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+}
+
+func TestV0051_JSON_FileRuleRejectsPlainValues(t *testing.T) {
+	const want = "the field 'f' is not valid file"
+	file := mv.Rules{File: true}
+	inner := mv.BuildRoles().SetRule("f", file)
+	for _, value := range []string{`"text"`, `""`, `5`, `9007199254740993`, `true`, `[1]`, `{"evil":1}`} {
+		for name, tc := range map[string]struct {
+			rules mv.RulesWrapper
+			body  string
+		}{
+			"top level":      {inner, `{"f":` + value + `}`},
+			"optional":       {mv.BuildRoles().SetRule("f", mv.Rules{File: true, Null: true}), `{"f":` + value + `}`},
+			"nested object":  {mv.BuildRoles().SetRule("o", mv.NestedObject(inner)), `{"o":{"f":` + value + `}}`},
+			"list of object": {mv.BuildRoles().SetRule("o", mv.ListOfObject(inner)), `{"o":[{"f":` + value + `}]}`},
+			"list":           {mv.BuildRoles().SetRule("f", mv.List(file)), `{"f":[` + value + `]}`},
+		} {
+			t.Run(name+" "+value, func(t *testing.T) {
+				_, err := v51JSON(tc.rules, tc.body)
+				v51WantErr(t, err, want)
+			})
+		}
+	}
+	_, err := mv.ValidateValue("text", file, mv.FromHttpJson, "f")
+	v51WantErr(t, err, want)
+}
+
+func TestV0051_JSON_FileRuleCustomMessage(t *testing.T) {
+	rule := mv.Rules{File: true}.WithMsg(mv.CustomMsg{OnTypeNotMatch: mv.SetMessage("${field}: ${expected_type}, got ${actual_type}")})
+	_, err := v51JSON(mv.BuildRoles().SetRule("f", rule), `{"f":"text"}`)
+	v51WantErr(t, err, "f: struct, got string")
+}
+
+func TestV0051_JSON_FileRuleMissingOrDefault(t *testing.T) {
+	optional := mv.Rules{File: true, Null: true}
+	for _, body := range []string{`{}`, `{"f":null}`} {
+		if _, err := v51JSON(mv.BuildRoles().SetRule("f", optional), body); err != nil {
+			t.Errorf("optional %s: %v", body, err)
+		}
+		res, err := v51JSON(mv.BuildRoles().SetRule("f", optional.Default("default.png")), body)
+		if err != nil {
+			t.Fatalf("default %s: %v", body, err)
+		}
+		if got := res.GetData()["f"]; got != "default.png" {
+			t.Errorf("default %s = %v", body, got)
+		}
+	}
+}
+
+func TestV0051_FileRuleKeepsRealFiles(t *testing.T) {
+	want := mv.FileRequest{FileInfo: &multipart.FileHeader{Filename: "a.png"}}
+	rule := mv.Rules{File: true}
+	for _, from := range []mv.LoadFromType{mv.FromHttpJson, mv.FromJSONEncoder, mv.FromHttpMultipartForm, mv.FromMapString} {
+		got, err := mv.ValidateValue(want, rule, from, "f")
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("source %v: got %v, err %v", from, got, err)
+		}
+	}
+
+	var body bytes.Buffer
+	w := multipart.NewWriter(&body)
+	part, err := w.CreateFormFile("f", "a.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = part.Write([]byte("data"))
+	_ = w.Close()
+	req := httptest.NewRequest(http.MethodPost, "/", &body)
+	req.Header.Set("Content-Type", w.FormDataContentType())
+	op, err := mv.NewValidateBuilder().SetRules(mv.BuildRoles().SetRule("f", rule)).LoadFormHttp(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := op.RunValidate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := res.GetData()["f"].(mv.FileRequest); !ok || got.FileInfo.Filename != "a.png" {
+		t.Errorf("uploaded file = %#v", res.GetData()["f"])
+	}
+
+	// Load(map) keeps accepting whatever the caller put there
+	if _, err := v51Map(mv.BuildRoles().SetRule("f", rule), map[string]interface{}{"f": "/tmp/a.png"}); err != nil {
+		t.Errorf("map: %v", err)
+	}
+	// ...but a NestedObject is converted through JSON, which loses the file
+	nested := mv.BuildRoles().SetRule("o", mv.NestedObject(mv.BuildRoles().SetRule("f", rule)))
+	_, err = v51Map(nested, map[string]interface{}{"o": map[string]interface{}{"f": want}})
+	v51WantErr(t, err, "the field 'f' is not valid file")
 }

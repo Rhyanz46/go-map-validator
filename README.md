@@ -170,9 +170,9 @@ var dto MyDTO
 _ = extra.Bind(&dto)
 ```
 
-Note: JSON numbers decode as `float64` within float64's exact range; integer literals beyond 2^53 are preserved as `int64` end-to-end, so large IDs never lose precision. Integer rules accept whole numbers from JSON and reject fractional values (`2.5` fails an `Int()` rule).
+Note: JSON numbers decode as `float64` within float64's exact range; integer literals beyond 2^53 are preserved as `int64`, so large IDs bound to an `int64` field keep their precision. Integers beyond the `int64` range fall back to `float64` and are rounded. Integer rules accept whole numbers from JSON and reject fractional values (`2.5` fails an `Int()` rule).
 
-The body must hold exactly one JSON value. Anything but whitespace after it returns `ErrInvalidJsonFormat`. An empty body or a literal `null` counts as an empty payload. The body is read to the end, so set `ReadTimeout` on your server and limit the size with `http.MaxBytesReader`.
+The body must hold exactly one JSON object. Any other JSON value, such as an array, or anything but whitespace after the object returns `ErrInvalidJsonFormat`. An empty body or a literal `null` counts as an empty payload. The body is read to the end, so set `ReadTimeout` on your server and limit the size with `http.MaxBytesReader`.
 
 ## One-liner for JSON handlers
 
@@ -200,7 +200,7 @@ if err != nil {
 Before vs after — same validation, less ceremony:
 
 ```go
-// before: 4 error checks, intermediate vars
+// before: 3 error checks, intermediate vars
 op, err := map_validator.NewValidateBuilder().SetRules(rules).LoadJsonHttp(r)
 if err != nil { return err }
 extra, err := op.RunValidate()
@@ -213,7 +213,7 @@ dto, err := map_validator.ValidateJSON[LoginRequest](r, rules)
 if err != nil { return err }
 ```
 
-The 5-step pipeline remains the right choice when you need access to the `ExtraOperationData` returned by `RunValidate()` before bind — e.g. reading `GetFilledField()` / `GetNullField()` / `GetData()`, or running custom logic against the validated map before committing it to your struct. Extension lifecycle hooks (`BeforeLoad`, `AfterLoad`, `BeforeValidation`, `AfterValidation`) still run under `ValidateJSON` because it internally composes the same `LoadJsonHttp` + `RunValidate` calls.
+The 5-step pipeline remains the right choice when you need access to the `ExtraOperationData` returned by `RunValidate()` before bind — e.g. reading `GetFilledField()` / `GetNullField()` / `GetData()`, or running custom logic against the validated map before committing it to your struct. It is also the only way to use [extensions](#extensions): `ValidateJSON` creates its own builder and cannot register one, so lifecycle hooks (`BeforeLoad`, `AfterLoad`, `BeforeValidation`, `AfterValidation`) do not run under it.
 
 Since rules no longer hold per-call mutable state, the same `rules` value can be declared as a package-level variable and shared across handlers safely — including concurrent requests.
 
@@ -238,7 +238,9 @@ parent := map_validator.BuildRoles().
     SetSetting(map_validator.Setting{Strict: true}).
     Done()
 
-extra, err := map_validator.NewValidateBuilder().SetRules(parent).Load(map[string]interface{}{}).RunValidate()
+op, err := map_validator.NewValidateBuilder().SetRules(parent).Load(map[string]interface{}{})
+if err != nil { /* handle */ }
+extra, err := op.RunValidate()
 _ = extra; _ = err
 ```
 
@@ -259,11 +261,13 @@ payload := map[string]interface{}{
         map[string]interface{}{"name": "Apple", "quantity": 2},
     },
 }
-_, err := map_validator.NewValidateBuilder().SetRules(rules).Load(payload).RunValidate()
+op, err := map_validator.NewValidateBuilder().SetRules(rules).Load(payload)
+if err != nil { panic(err) }
+_, err = op.RunValidate()
 if err != nil { panic(err) }
 ```
 
-When using `ListObject`, the input must be an array of objects. Sending a single object yields: `"field 'goods' is not valid list object"`.
+When using `ListObject`, the input must be an array of objects. Sending a single object yields: `"the field 'goods' is not valid list object"`.
 
 Since v0.0.48, `List(NestedObject(item))` is an equivalent spelling — the item rules come from the inner object and container bounds chain via `.WithMin`/`.WithMax`.
 
@@ -286,7 +290,7 @@ req, _ := map_validator.ValidateJSON[Req](r, rules)
 // req.Tags  == nil  ← stripped silently
 ```
 
-This is intentional — it prevents [mass-assignment](https://owasp.org/www-community/attacks/Mass_Assignment_Cheat_Sheet) attacks. A body like `{"name":"x","is_admin":true}` cannot inject `IsAdmin` into your struct unless you explicitly declared a rule for it.
+This is intentional — it prevents [mass-assignment](https://cheatsheetseries.owasp.org/cheatsheets/Mass_Assignment_Cheat_Sheet.html) attacks. A body like `{"name":"x","is_admin":true}` cannot inject `IsAdmin` into your struct unless you explicitly declared a rule for it.
 
 When you genuinely need the field to survive, declare it with the appropriate rule. Two new escape hatches in v0.0.43:
 
@@ -396,9 +400,9 @@ Supported fields in `CustomMsg`:
 Message variables:
 
 - `${field}`: nama field yang divalidasi (key pada rules).
-- `${expected_type}`: tipe yang diharapkan (hasil `reflect.Kind.String()` dari rules).
+- `${expected_type}`: tipe yang diharapkan (hasil `reflect.Kind.String()` dari rules). Untuk nilai JSON/form yang bukan angka, semua rule angka tampil sebagai `int`.
 - `${actual_type}`: tipe aktual dari nilai yang diterima.
-- `${actual_length}`: panjang aktual (string: jumlah rune; angka: nilai numerik yang dibandingkan; slice: jumlah elemen).
+- `${actual_length}`: panjang aktual (string: jumlah rune; angka: nilai numerik yang dibandingkan, pecahan dipotong; slice: jumlah elemen).
 - `${expected_min_length}`: nilai/ukuran minimum yang diharapkan (`Min`).
 - `${expected_max_length}`: nilai/ukuran maksimum yang diharapkan (`Max`).
 - `${unique_origin}`: nama field asal pada pengecekan unik.
@@ -470,7 +474,7 @@ rules := map_validator.BuildRoles().
 Notes:
 - If a corresponding `CustomMsg` is not set, the default error message is used.
 - Variables are replaced contextually at error time (e.g., `${field}` is the rule’s key).
-- Currently not customizable: null errors, and specific `RequiredWithout` / `RequiredIf` messages.
+- Currently not customizable: null errors, `RequiredWithout` / `RequiredIf` errors, unknown-key errors in strict mode, and format errors from `Email`, `UUID`, IPv4, and object rules.
 
 ## Manipulators (Post-process)
 
@@ -484,7 +488,7 @@ rules := map_validator.BuildRoles().
   Done()
 ```
 
-Manipulators run after validation and before `Bind()` on the built value tree (including nested/list fields with matching keys).
+Manipulators run after validation and before `Bind()` on the built value tree. A manipulator only matches keys in its own rules group; for nested objects and list items, call `SetManipulator` on the inner rules.
 
 ## Extensions
 
@@ -516,11 +520,11 @@ Strict mode only sees what `net/http` parses: it does not notice undeclared keys
 
 ## Notes & Caveats
 
-- JSON numbers decode as `float64` within float64's exact range; integer literals beyond 2^53 are preserved as `int64` end-to-end. Integer rules accept whole numbers and reject fractional values.
-- `LoadFormHttp` auto-coerces scalar values: numbers become `float64` (integers beyond 2^53 stay `int64`), booleans become `bool`; unparseable values stay strings and fail the declared type check. Compound rules (`Object`, `ListObject`, `List`) are rejected with `ErrUnsupportType`, and file fields bind through `Bind()` as `FileRequest`.
+- JSON numbers decode as `float64` within float64's exact range; integer literals beyond 2^53 are preserved as `int64`, up to the `int64` range. Integer rules accept whole numbers and reject fractional values.
+- `LoadFormHttp` auto-coerces scalar values: numbers become `float64` (integers beyond 2^53 stay `int64`), booleans become `bool`; unparseable values stay strings and fail the declared type check. Compound rules (`Object`, `ListObject`, `List`) are rejected with `ErrUnsupportType`, and file fields bind through `Bind()` as `FileRequest`. `LoadJsonHttp` rejects any value sent for a `File` rule, because JSON cannot carry a file.
 - Email validation only rejects clearly broken addresses: it requires exactly one `@`, a non-empty local part, no whitespace inside, and a domain that contains a dot and has no empty label. It is not full RFC compliance. Surrounding whitespace passes and stays in the value; remove it with a trim manipulator.
 - Error reporting returns the first encountered error (no multi-error aggregation with field paths yet). Evaluation order is deterministic: rule keys are validated in sorted order and strict-mode unknown-key errors are reported first.
-- Custom messages are not yet available for: null errors and specific `RequiredWithout` / `RequiredIf` messages.
+- Custom messages are not yet available for some errors; see the notes under [Custom Messages](#custom-messages).
 - Empty rules no longer panic. `SetRules` accepts them silently; the subsequent `Load` / `LoadJsonHttp` / `LoadFormHttp` returns `ErrNoRules` so callers can handle it uniformly.
 
 ## Roadmap

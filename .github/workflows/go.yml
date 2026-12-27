@@ -1,52 +1,111 @@
-# This workflow will build a golang project
-# For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-go
+# Publishes a new version. Runs only when started by hand on main:
+# Actions > Release > Run workflow. Merging a pull request never releases.
 
-name: Go
+name: Release
 
 on:
-  pull_request:
-    types:
-      - closed
-    branches: [ "main" ]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Which part of the version to increase
+        type: choice
+        options: [ patch, minor, major ]
+        default: patch
+        required: true
+
+permissions:
+  contents: read
+
+# One release at a time, and never stop one halfway.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  build:
-    if: github.event.pull_request.merged == true
+  version:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.next.outputs.version }}
     steps:
-      - uses: actions/checkout@v3
-        with:
-          fetch-depth: 0
-
-      - name: Set up Go
-        uses: actions/setup-go@v4
-        with:
-          go-version: '1.20'
-
-      - name: Build
-        run: go build -v ./...
-
-      - name: Test
-        run: go test -v ./...
-
-      - name: Get Latest Tag
-        id: latest-tag
-        run: echo "tag=$(git tag -l | sort -V | tail -1 | sed 's/-dev$//')" >> "$GITHUB_OUTPUT"
-
-      - name: Generate New Bumped Version
-        uses: actions-ecosystem/action-bump-semver@v1
-        id: bump-semver
-        with:
-          current_version: ${{ steps.latest-tag.outputs.tag }}
-          level: patch
-
-      - name: Create Release Notes
-        id: create-release
+      - name: Refuse any ref but main
         run: |
-          curl -f -X POST \
-            -H "Accept: application/vnd.github.v3+json" \
-            -H "authorization: Bearer ${{ secrets.TOKEN }}" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            https://api.github.com/repos/${{ github.repository }}/releases \
-            -d '{"tag_name":"${{ steps.bump-semver.outputs.new_version }}", "target_commitish": "${{ github.ref_name }}", "generate_release_notes":true}'
-  
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Releases can only be made from main, not from $GITHUB_REF."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # all tags
+          persist-credentials: false
+
+      - name: Compute the next version
+        id: next
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          # Only plain vX.Y.Z tags count. sort -V puts v0.0.10 after v0.0.9.
+          latest=$(git tag --list | { grep -E '^v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$' || true; } | sort -V | tail -n 1)
+          if [ -z "$latest" ]; then
+            echo "::error::No vX.Y.Z tag found, so the next version cannot be computed."
+            exit 1
+          fi
+
+          IFS=. read -r major minor patch <<< "${latest#v}"
+          case "$BUMP" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+            *) echo "::error::Unknown bump. Use patch, minor or major."; exit 1 ;;
+          esac
+
+          next="v$major.$minor.$patch"
+          echo "Latest tag: $latest, next version: $next"
+          echo "version=$next" >> "$GITHUB_OUTPUT"
+
+      - name: Check the changelog and module path
+        env:
+          VERSION: ${{ steps.next.outputs.version }}
+        run: |
+          if ! grep -qE "^## \[${VERSION//./\\.}\]" CHANGELOG.md; then
+            echo "::error file=CHANGELOG.md::No '## [$VERSION]' heading in CHANGELOG.md. Add it in a pull request, merge it to main, then run this workflow again."
+            exit 1
+          fi
+
+          # Go cannot install v2 or later unless the module path ends in /vN.
+          major=${VERSION%%.*}
+          if [ "${major#v}" -ge 2 ] && ! grep -qE "^module .*/$major\$" go.mod; then
+            echo "::error file=go.mod::$VERSION needs a module path that ends in /$major."
+            exit 1
+          fi
+
+  test:
+    needs: version
+    uses: ./.github/workflows/test.yml
+
+  release:
+    needs: [ version, test ]
+    runs-on: ubuntu-latest
+    # The only job that can write. It does not check out or run repository code.
+    permissions:
+      contents: write
+    steps:
+      - name: Create the tag and the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          # gh would silently reuse an existing tag, even on another commit.
+          # This lists tags that start with $VERSION; it fails if the API does.
+          tags=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$VERSION" --jq '.[].ref')
+          if grep -qxF "refs/tags/$VERSION" <<< "$tags"; then
+            echo "::error::Tag $VERSION already exists. Start a new run instead of re-running this one."
+            exit 1
+          fi
+
+          gh release create "$VERSION" --target "$GITHUB_SHA" --generate-notes

@@ -96,7 +96,7 @@ Dalam kasus itu AI boleh lanjut **tapi wajib**:
 1. **MUST set `Max` di semua string field.** String tanpa Max = DoS gate. Default aman: `Str().WithMax(255)`, `Str().WithMax(1000)` untuk description panjang. Jangan biarkan tanpa batas.
 2. **MUST pakai `UUID()` untuk semua ID eksternal** — path param UUID, body `id`, foreign key. Jangan pakai `Str()` untuk ID.
 3. **MUST pakai `StrEnum()` / `IntEnum()` untuk field dengan nilai terbatas** — role, status, type, category. Jangan regex bebas yang bisa bocor.
-4. **SHOULD pasang manipulator `TrimValidation`** untuk semua string input user-facing — sanitasi default. Manipulator jalan **setelah** validasi, jadi `Email()` tetap menolak `" a@b.com "` walaupun ada trim.
+4. **SHOULD pasang manipulator `TrimValidation`** untuk semua string input user-facing — sanitasi default. Manipulator jalan **setelah** validasi, jadi `IPv4()` tetap menolak `" 10.0.0.1 "` walaupun ada trim. Pengecualian: `Email()` menerima spasi di awal/akhir, sehingga `" a@b.com "` lolos lalu dirapikan oleh trim.
 5. **MUST NOT validate password strength di map_validator.** Hanya length (Min/Max). Regex complexity = service layer.
 
 ### 📐 Code style & konsistensi
@@ -192,10 +192,12 @@ Dalam kasus itu AI boleh lanjut **tapi wajib**:
 - **Detailed error messages** - User-friendly explanations
 - **Use manipulators** - TrimValidation for all string fields
 
+> Snippets that start with `SetRule(...)`, `SetManipulator(...)`, `SetFieldsManipulator(...)` or `SetSetting(...)` continue a `map_validator.BuildRoles().` chain. In Go the dot goes at the end of the line; a line that starts with a dot does not compile.
+
 **Example - Efficiency Mode:**
 ```go
 // Quick implementation - no CustomMsg
-.SetRule("name", map_validator.Rules{
+SetRule("name", map_validator.Rules{
     Type: reflect.String,
     Max:  map_validator.SetTotal(255),
 })
@@ -204,7 +206,7 @@ Dalam kasus itu AI boleh lanjut **tapi wajib**:
 **Example - Quality Mode:**
 ```go
 // Production implementation - with CustomMsg
-.SetRule("name", map_validator.Rules{
+SetRule("name", map_validator.Rules{
     Type:        reflect.String,
     Max:         map_validator.SetTotal(255),
     RegexString: constant.RegexExcludeSpecialChar,
@@ -301,8 +303,8 @@ import (
 Test your installation with a simple validation:
 ```go
 func TestInstallation(c *gin.Context) {
-    roles := map_validator.BuildRoles()
-        .SetRule("test", map_validator.Rules{
+    roles := map_validator.BuildRoles().
+        SetRule("test", map_validator.Rules{
             Type: reflect.String,
             Max:  map_validator.SetTotal(10),
         })
@@ -310,6 +312,10 @@ func TestInstallation(c *gin.Context) {
     jsonDataRoles := map_validator.NewValidateBuilder().SetRules(roles)
     jsonDataValidate, err := jsonDataRoles.LoadJsonHttp(c.Request)
     if err != nil {
+        c.JSON(400, gin.H{"error": err.Error()})
+        return
+    }
+    if _, err := jsonDataValidate.RunValidate(); err != nil {
         c.JSON(400, gin.H{"error": err.Error()})
         return
     }
@@ -342,14 +348,12 @@ If the test runs without import errors, your installation is successful!
 ```go
 // ✅ CORRECT - HTTP handler validating incoming request
 func (h *UserHandler) CreateUser(c *gin.Context) {
-    roles := map_validator.BuildRoles()...
-    // Validate user input here
+    // map_validator.BuildRoles()... - validate user input here
 }
 
 // ✅ CORRECT - API endpoint validating JSON payload
 func (h *ProductHandler) CreateProduct(c *gin.Context) {
-    roles := map_validator.BuildRoles()...
-    // Validate product data here
+    // map_validator.BuildRoles()... - validate product data here
 }
 ```
 
@@ -358,11 +362,13 @@ func (h *ProductHandler) CreateProduct(c *gin.Context) {
 // ❌ WRONG - Don't validate in service layer
 func (s *UserService) ProcessUser(data User) error {
     // Validation should happen in controller layer
+    return nil
 }
 
 // ❌ WRONG - Don't validate in repository
 func (r *UserRepository) Save(user User) error {
     // Assume data is already validated
+    return nil
 }
 ```
 
@@ -404,32 +410,31 @@ Common controller layer locations:
 ```go
 // ✅ CORRECT - In Controller (any controller layer folder)
 func (h *restHandler) CreateResource(c *gin.Context) {
-    roles := map_validator.BuildRoles()...
-    // Validate HTTP request here
+    // map_validator.BuildRoles()... - validate HTTP request here
 }
 
 // ✅ CORRECT - In API Handler
 func (h *apiHandler) CreateResource(c *gin.Context) {
-    roles := map_validator.BuildRoles()...
-    // Validate HTTP request here
+    // map_validator.BuildRoles()... - validate HTTP request here
 }
 
 // ✅ CORRECT - In HTTP Handler
 func (h *httpHandler) CreateResource(c *gin.Context) {
-    roles := map_validator.BuildRoles()...
-    // Validate HTTP request here
+    // map_validator.BuildRoles()... - validate HTTP request here
 }
 
 // ❌ WRONG - In Service/Usecase
 func (s *service) ProcessBusinessLogic(data Data) error {
     // Don't validate here!
     // Assume data is already validated
+    return nil
 }
 
 // ❌ WRONG - In Repository
 func (r *repository) Save(data Data) error {
     // Don't validate here!
     // Assume data is already validated
+    return nil
 }
 ```
 
@@ -446,12 +451,22 @@ var ProductRules = map_validator.BuildRoles().
 
 func (h *restHandler) CreateProduct(c *gin.Context) {
     req, err := map_validator.ValidateJSON[CreateProduct](c.Request, ProductRules)
-    if err != nil { ... }
+    if err != nil {
+        c.JSON(http.StatusBadRequest, gin_utils.MessageResponse{Message: err.Error()})
+        return
+    }
+    // ... teruskan req ke service layer
+    _ = req
 }
 
 func (h *restHandler) UpdateProduct(c *gin.Context) {
     req, err := map_validator.ValidateJSON[UpdateProduct](c.Request, ProductRules)
-    if err != nil { ... }
+    if err != nil {
+        c.JSON(http.StatusBadRequest, gin_utils.MessageResponse{Message: err.Error()})
+        return
+    }
+    // ... teruskan req ke service layer
+    _ = req
 }
 ```
 
@@ -470,7 +485,7 @@ HTTP Request → Controller (with map_validator) → Clean Data → Service Laye
 - Example:
   ```go
   // Controller: Check if email format is valid
-  .SetRule("email", map_validator.Rules{
+  SetRule("email", map_validator.Rules{
       RegexString: constant.RegexEmail,
   })
 
@@ -481,13 +496,13 @@ HTTP Request → Controller (with map_validator) → Clean Data → Service Laye
   ```
 
 ## Table of Contents
-1. [Installation](#installation)
+1. [Installation](#-installation)
 2. [Preferred Style (read this first)](#preferred-style-read-this-first)
 3. [Basic Validation Pattern (legacy 5-step)](#basic-validation-pattern-legacy-5-step--gunakan-kalau-perlu-kontrol-per-step)
 4. [LoadJsonHttp Method](#loadjsonhttp-method)
 5. [Validation Result Processing](#validation-result-processing)
 6. [The Bind Method](#the-bind-method)
-7. [Direct Data Access (Get Method)](#direct-data-access-get-method)
+7. [Direct Data Access (GetData Method)](#direct-data-access-getdata-method)
 8. [Advanced Validation Features](#advanced-validation-features)
 9. [Field Types and Rules](#field-types-and-rules)
 10. [Manipulators](#manipulators)
@@ -538,9 +553,9 @@ Pattern standar yang digunakan di seluruh project:
 
 ```go
 // 1. Build validation rules
-roles := map_validator.BuildRoles()
-    .SetRule("field_name", map_validator.Rules{...})
-    .SetRule("another_field", map_validator.Rules{...})
+roles := map_validator.BuildRoles().
+    SetRule("field_name", map_validator.Rules{Type: reflect.String}).
+    SetRule("another_field", map_validator.Rules{Type: reflect.Int})
 
 // 2. Create validator
 jsonDataRoles := map_validator.NewValidateBuilder().SetRules(roles)
@@ -566,7 +581,7 @@ jsonData.Bind(&requestStruct)
 
 **Kapan pakai pipeline 5-langkah (bukan `ValidateJSON`):**
 - Butuh cek `GetFilledField()` / `GetNullField()` sebelum bind
-- Pakai extension lifecycle dengan hook `BeforeValidation`/`AfterValidation` yang butuh akses ke hasil antara
+- Pakai extension (`NewValidateBuilder().AddExtension(...)`, hook `BeforeValidation`/`AfterValidation`, dst) — `ValidateJSON` tidak punya parameter untuk memasang extension
 - Custom logic di antara `RunValidate` dan `Bind`
 
 Untuk semua kasus lain: pakai `ValidateJSON[T]` (lihat section "Preferred Style" di atas).
@@ -587,7 +602,7 @@ if err != nil {
 
 ### What LoadJsonHttp Does:
 1. **Parses JSON body** from HTTP request
-2. **Validates JSON syntax** - returns error for invalid JSON, or if anything but whitespace follows the first JSON value
+2. **Validates JSON syntax** - returns error for invalid JSON, for a body that is not a JSON object, or if anything but whitespace follows the first JSON value
 3. **Prepares data for validation rules**
 4. **Returns validation builder** for next step
 
@@ -598,7 +613,7 @@ Strict mode and field rules are checked later, by `RunValidate()`.
 jsonDataValidate, err := jsonDataRoles.LoadJsonHttp(c.Request)
 if err != nil {
     // Common errors:
-    // - ErrInvalidJsonFormat: invalid JSON syntax, or trailing data after the JSON value
+    // - ErrInvalidJsonFormat: invalid JSON syntax, not a JSON object, or trailing data after the JSON value
     // - ErrNoRules: no rules were set
     // Missing fields, unknown fields (strict mode) and wrong types surface from RunValidate()
 
@@ -611,14 +626,12 @@ if err != nil {
 
 ### LoadJsonHttp with Different HTTP Methods
 ```go
-// For POST request (JSON body)
-jsonDataValidate, err := jsonDataRoles.LoadJsonHttp(c.Request)
-
-// For PUT/PATCH request (JSON body)
+// For POST/PUT/PATCH request (JSON body)
 jsonDataValidate, err := jsonDataRoles.LoadJsonHttp(c.Request)
 
 // For GET request - Don't use LoadJsonHttp
-// Use query parameters validation instead (not covered by map_validator)
+// Use LoadFormHttp: it also reads declared keys from the URL query (flat rules only)
+queryValidate, err := jsonDataRoles.LoadFormHttp(c.Request)
 ```
 
 ### Important Notes
@@ -667,10 +680,10 @@ The `Bind` method can fail in these scenarios:
 ```go
 if err := jsonData.Bind(&request); err != nil {
     // Common bind errors:
-    // - Type assertion errors (e.g., string field cannot be converted to int)
-    // - Missing required fields in struct
-    // - JSON structure mismatch
-    // - Invalid data conversion
+    // - Struct field type does not match the value (e.g., string value, int field)
+    // - Fractional number bound to an int field
+    // - Bind target is not a pointer
+    // A struct field without a matching rule is not an error: it keeps its zero value
 
     c.JSON(http.StatusInternalServerError, gin_utils.MessageResponse{
         Message: "Failed to process request data",
@@ -700,6 +713,7 @@ if err := jsonData.Bind(&request); err != nil {
 
 // Now safe to use the request struct
 h.userService.CreateUser(request)
+```
 
 ### Type Conversion Examples
 ```go
@@ -739,15 +753,15 @@ jsonData.Bind(&request)
 
 // Access nested data
 if timeout, ok := request.Config["timeout"].(float64); ok {
-    // Use timeout value
+    fmt.Println(timeout) // Use timeout value
 }
 ```
 
-## Direct Data Access (Get Method)
+## Direct Data Access (GetData Method)
 
-For simple cases or when you need to access specific fields without creating a struct, use the `Get()` method.
+For simple cases or when you need to access specific fields without creating a struct, use the `GetData()` method. It returns the validated data as a `map[string]interface{}`.
 
-### Basic Get Usage
+### Basic GetData Usage
 ```go
 // After validation
 jsonData, err := jsonDataValidate.RunValidate()
@@ -756,24 +770,30 @@ if err != nil {
 }
 
 // Get individual fields
-name := jsonData.Get("name").(string)
-age := int(jsonData.Get("age").(float64)) // Numbers are float64 by default
-isPublic := jsonData.Get("public").(bool)
+data := jsonData.GetData()
+name := data["name"].(string)
+age := int(data["age"].(float64)) // JSON numbers are float64 (int64 beyond 2^53)
+isPublic := data["public"].(bool)
 
 fmt.Printf("Name: %s, Age: %d, Public: %t", name, age, isPublic)
 ```
 
 ### Type Assertions
 ```go
-// Always assert to the correct type
-stringValue := jsonData.Get("field_name").(string)
-intValue := int(jsonData.Get("number_field").(float64))
-boolValue := jsonData.Get("bool_field").(bool)
+data := jsonData.GetData()
 
-// For optional fields, check if nil
-if jsonData.Get("optional_field") != nil {
-    optionalValue := jsonData.Get("optional_field").(string)
+// Always assert to the correct type
+stringValue := data["field_name"].(string)
+intValue := int(data["number_field"].(float64))
+boolValue := data["bool_field"].(bool)
+uuidValue := data["uuid_field"].(uuid.UUID) // UUID rules return uuid.UUID, not string
+
+// For optional fields, use the two-value form (the value is nil when the field is absent)
+if optionalValue, ok := data["optional_field"].(string); ok {
+    fmt.Println(optionalValue) // Use optionalValue
 }
+
+// A default (IfNull) keeps the Go type you gave it: IfNull: 30 is an int, not a float64
 ```
 
 ## Advanced Validation Features
@@ -781,7 +801,7 @@ if jsonData.Get("optional_field") != nil {
 ### 1. **RequiredIf - Conditional Requirements**
 Field is required only when another field is present:
 ```go
-.SetRule("password", map_validator.Rules{
+SetRule("password", map_validator.Rules{
     Type:      reflect.String,
     Min:       map_validator.SetTotal(8),
     Null:      true,
@@ -792,7 +812,7 @@ Field is required only when another field is present:
 ### 2. **IfNull - Default Values**
 Provide default values for optional fields:
 ```go
-.SetRule("color", map_validator.Rules{
+SetRule("color", map_validator.Rules{
     Type:        reflect.String,
     RegexString: `^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$`,
     Max:         map_validator.SetTotal(7),
@@ -800,7 +820,7 @@ Provide default values for optional fields:
     IfNull:      "#000000", // Default hex color
 })
 
-.SetRule("timeout", map_validator.Rules{
+SetRule("timeout", map_validator.Rules{
     Type:   reflect.Int,
     Min:    map_validator.SetTotal(5),
     Max:    map_validator.SetTotal(300),
@@ -812,7 +832,7 @@ Provide default values for optional fields:
 ### 3. **Unique - Field Comparison**
 Ensure field value is different from another field:
 ```go
-.SetRule("new_password", map_validator.Rules{
+SetRule("new_password", map_validator.Rules{
     Type:   reflect.String,
     Min:    map_validator.SetTotal(8),
     Unique: []string{"old_password"}, // Must be different from old_password
@@ -835,36 +855,40 @@ func (h *restUser) UpdateMyPassword(c *gin.Context) {
     )
     // ...
 }
-
-// Request JSON that will PASS validation:
-{
-    "old_password": "oldPass123",
-    "new_password": "newPass456"  // Different from old_password ✅
-}
-
-// Request JSON that will FAIL validation:
-{
-    "old_password": "oldPass123",
-    "new_password": "oldPass123"  // Same as old_password ❌
-}
-// Error: new_password must be different from old_password
 ```
 
-**Important Note**: `Unique` means "must be different from", NOT "must be the same as". For confirmation fields where values should match, use business logic validation in the service layer instead.
+Request JSON that will PASS validation (`new_password` differs from `old_password`) ✅:
+```json
+{
+    "old_password": "oldPass123",
+    "new_password": "newPass456"
+}
+```
+
+Request JSON that will FAIL validation (same as `old_password`) ❌:
+```json
+{
+    "old_password": "oldPass123",
+    "new_password": "oldPass123"
+}
+```
+Error: `value of 'new_password' and 'old_password' fields must be different`
+
+**Important Note**: `Unique` means "must be different from", NOT "must be the same as". The other field needs its own rule, otherwise nothing is compared. For confirmation fields where values should match, use business logic validation in the service layer instead.
 
 ### 4. **IPV4 Validation**
 Validate IPv4 address format:
 ```go
-.SetRule("ip_address", map_validator.Rules{
+SetRule("ip_address", map_validator.Rules{
     Type:  reflect.String,
     IPV4:  true,
     Max:   map_validator.SetTotal(15), // XXX.XXX.XXX.XXX format
 })
 
-// Field can be IP or other types
-.SetRule("target", map_validator.Rules{
+// Optional IP field
+SetRule("target", map_validator.Rules{
     Type: reflect.String,
-    IPV4: true,        // Can be IPv4 address
+    IPV4: true,        // Must be an IPv4 address
     Null: true,        // Or can be null
 })
 ```
@@ -873,43 +897,29 @@ Validate IPv4 address format:
 Validate arrays of values:
 ```go
 // Array of strings with enum validation
-.SetRule("tags", map_validator.Rules{
-    Type: reflect.String,
-    List: map_validator.BuildListRoles()
-        .SetRule("[]", map_validator.Rules{
-            Enum: &map_validator.EnumField[any]{
-                Items: []string{"production", "staging", "development"},
-            },
-        }),
-})
+SetRule("tags", map_validator.List(
+    map_validator.StrEnum("production", "staging", "development"),
+))
 
-// Array of numbers
-.SetRule("scores", map_validator.Rules{
-    Type: reflect.String,
-    List: map_validator.BuildListRoles()
-        .SetRule("[]", map_validator.Rules{
-            Type: reflect.Float64,
-            Min:  map_validator.SetTotal(0),
-            Max:  map_validator.SetTotal(100),
-        }),
-})
+// Array of numbers, each between 0 and 100
+SetRule("scores", map_validator.List(map_validator.Float64().Between(0, 100)))
 ```
 
 ### 6. **ListObject - Array of Objects**
 Validate array of objects:
 ```go
-.SetRule("items", map_validator.Rules{
+SetRule("items", map_validator.Rules{
     Type: reflect.String,
-    ListObject: map_validator.BuildRoles()
-        .SetRule("name", map_validator.Rules{
+    ListObject: map_validator.BuildRoles().
+        SetRule("name", map_validator.Rules{
             Type: reflect.String,
             Max:  map_validator.SetTotal(100),
-        })
-        .SetRule("quantity", map_validator.Rules{
+        }).
+        SetRule("quantity", map_validator.Rules{
             Type: reflect.Int,
             Min:  map_validator.SetTotal(1),
-        })
-        .SetRule("price", map_validator.Rules{
+        }).
+        SetRule("price", map_validator.Rules{
             Type: reflect.Float64,
             Min:  map_validator.SetTotal(0),
         }),
@@ -919,7 +929,7 @@ Validate array of objects:
 ### 7. **Multiple Custom Error Messages**
 Different messages for different validation failures:
 ```go
-.SetRule("username", map_validator.Rules{
+SetRule("username", map_validator.Rules{
     Type:        reflect.String,
     Min:         map_validator.SetTotal(3),
     Max:         map_validator.SetTotal(20),
@@ -938,7 +948,7 @@ Different messages for different validation failures:
 
 #### Basic String with Max Length
 ```go
-.SetRule("name", map_validator.Rules{
+SetRule("name", map_validator.Rules{
     Type: reflect.String,
     Max:  map_validator.SetTotal(255),
 })
@@ -946,7 +956,7 @@ Different messages for different validation failures:
 
 #### String with Regex and Custom Message
 ```go
-.SetRule("name", map_validator.Rules{
+SetRule("name", map_validator.Rules{
     Type:        reflect.String,
     Max:         map_validator.SetTotal(255),
     RegexString: constant.RegexExcludeSpecialCharSpace,
@@ -958,7 +968,7 @@ Different messages for different validation failures:
 
 #### String with Min and Max
 ```go
-.SetRule("password", map_validator.Rules{
+SetRule("password", map_validator.Rules{
     Type: reflect.String,
     Min:  map_validator.SetTotal(8),
     Max:  map_validator.SetTotal(64),
@@ -969,14 +979,14 @@ Different messages for different validation failures:
 
 #### Basic Integer
 ```go
-.SetRule("project_id", map_validator.Rules{
+SetRule("project_id", map_validator.Rules{
     Type: reflect.Int,
 })
 ```
 
 #### Integer with Range
 ```go
-.SetRule("port", map_validator.Rules{
+SetRule("port", map_validator.Rules{
     Type: reflect.Int,
     Min:  map_validator.SetTotal(1),
     Max:  map_validator.SetTotal(65535),
@@ -985,7 +995,7 @@ Different messages for different validation failures:
 
 #### Integer64 for Timestamps
 ```go
-.SetRule("start_timestamp", map_validator.Rules{
+SetRule("start_timestamp", map_validator.Rules{
     Type: reflect.Int64,
     Max:  map_validator.SetTotal(17225601611111),
 })
@@ -993,23 +1003,23 @@ Different messages for different validation failures:
 
 ### 3. Float Fields
 ```go
-.SetRule("limit_size", map_validator.Rules{
+SetRule("limit_size", map_validator.Rules{
     Type: reflect.Float64,
-    Min:  map_validator.SetTotal(0.1),
-    Max:  map_validator.SetTotal(1024.0),
+    Min:  map_validator.SetTotal(1), // Min/Max are whole numbers (int64)
+    Max:  map_validator.SetTotal(1024),
 })
 ```
 
 ### 4. Boolean Fields
 ```go
-.SetRule("public", map_validator.Rules{
+SetRule("public", map_validator.Rules{
     Type: reflect.Bool,
 })
 ```
 
 ### 5. UUID Fields
 ```go
-.SetRule("registry_id", map_validator.Rules{
+SetRule("registry_id", map_validator.Rules{
     UUID: true,
 })
 ```
@@ -1018,7 +1028,7 @@ Different messages for different validation failures:
 
 #### String Enum
 ```go
-.SetRule("billing_type", map_validator.Rules{
+SetRule("billing_type", map_validator.Rules{
     Type: reflect.String,
     Enum: &map_validator.EnumField[any]{
         Items: []string{"PPU", "fixed", "Monthly"},
@@ -1028,7 +1038,7 @@ Different messages for different validation failures:
 
 #### Integer Enum
 ```go
-.SetRule("status", map_validator.Rules{
+SetRule("status", map_validator.Rules{
     Type: reflect.Int,
     Enum: &map_validator.EnumField[any]{
         Items: []int{0, 1, 2}, // 0: inactive, 1: active, 2: pending
@@ -1038,7 +1048,7 @@ Different messages for different validation failures:
 
 ### 7. Optional Fields with Default Values
 ```go
-.SetRule("color", map_validator.Rules{
+SetRule("color", map_validator.Rules{
     Type:        reflect.String,
     Max:         map_validator.SetTotal(7),
     Null:        true,
@@ -1049,16 +1059,15 @@ Different messages for different validation failures:
 
 ### 8. Conditional Required Fields
 ```go
-.SetRule("limit_size", map_validator.Rules{
+SetRule("limit_size", map_validator.Rules{
     Type:      reflect.Float64,
-    Required:  true,
     RequiredIf: []string{"enable_storage_limit"},
 })
 ```
 
 ### 9. Field Validation Against Other Fields
 ```go
-.SetRule("new_password", map_validator.Rules{
+SetRule("new_password", map_validator.Rules{
     Type:   reflect.String,
     Min:    map_validator.SetTotal(8),
     Unique: []string{"old_password"}, // Must be different from old_password
@@ -1067,7 +1076,7 @@ Different messages for different validation failures:
 
 ### 10. IP Address Validation
 ```go
-.SetRule("ip_address", map_validator.Rules{
+SetRule("ip_address", map_validator.Rules{
     Type:  reflect.String,
     IPV4:  true,
     Max:   map_validator.SetTotal(15),
@@ -1076,10 +1085,10 @@ Different messages for different validation failures:
 
 ### 11. Complex Field Combinations
 ```go
-// Field with multiple validation types
-.SetRule("repo_type", map_validator.Rules{
-    IPV4: true,        // Can be IP address
-    List: map_validator.BuildListRoles(),  // Or list of items
+// Optional list of IP addresses (a single IP string is rejected)
+SetRule("repo_type", map_validator.Rules{
+    IPV4: true,        // Each item must be an IPv4 address
+    List: map_validator.BuildListRoles(),  // The value must be a list
     Min:  map_validator.SetTotal(1),       // Minimum 1 item
     Null: true,        // Optional field
 })
@@ -1087,9 +1096,9 @@ Different messages for different validation failures:
 
 ### 12. Timestamp with Specific Limits
 ```go
-.SetRule("occur_at", map_validator.Rules{
+SetRule("occur_at", map_validator.Rules{
     Type: reflect.Int64,
-    Max:  map_validator.SetTotal(17225601611111), // Specific timestamp max
+    Max:  map_validator.SetTotal(17225601611111), // Upper bound in milliseconds (year 2515)
 })
 ```
 
@@ -1097,13 +1106,13 @@ Different messages for different validation failures:
 
 ### Single Field Manipulator
 ```go
-.SetManipulator("name", map_validator_utils.TrimValidation)
-.SetManipulator("description", map_validator_utils.TrimValidation)
+SetManipulator("name", map_validator_utils.TrimValidation).
+SetManipulator("description", map_validator_utils.TrimValidation)
 ```
 
 ### Multiple Fields Manipulator
 ```go
-.SetFieldsManipulator([]string{
+SetFieldsManipulator([]string{
     "name",
     "description",
     "purpose",
@@ -1132,24 +1141,24 @@ func TrimValidation(data interface{}) (result interface{}, err error) {
 
 ```go
 // ✅ VALID - Custom messages are optional
-.SetRule("name", map_validator.Rules{
+SetRule("name", map_validator.Rules{
     Type: reflect.String,
     Max:  map_validator.SetTotal(255),
 })
-// Will use default error message: "name must not be greater than 255"
+// Will use default error message: "the field 'name' should be or lower than 255"
 
-.SetRule("email", map_validator.Rules{
+SetRule("email", map_validator.Rules{
     Type:        reflect.String,
     RegexString: `^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$`,
 })
-// Will use default error message: "email format is invalid"
+// Will use default error message: "the field 'email' is not valid regex"
 ```
 
 ### Using common_utils.ToPointer (Pattern from codebase)
 
 **From registry.go - Real Example:**
 ```go
-.SetRule("name", map_validator.Rules{
+SetRule("name", map_validator.Rules{
     Type:        reflect.String,
     Max:         map_validator.SetTotal(255),
     RegexString: constant.RegexExcludeSpecialCharSpace,
@@ -1162,7 +1171,7 @@ func TrimValidation(data interface{}) (result interface{}, err error) {
 **More examples from actual code:**
 ```go
 // From tag.go
-.SetRule("repo_pattern", map_validator.Rules{
+SetRule("repo_pattern", map_validator.Rules{
     Type:        reflect.String,
     RegexString: constant.RegexExcludeSpecialCharSpace,
     CustomMsg: map_validator.CustomMsg{
@@ -1171,7 +1180,7 @@ func TrimValidation(data interface{}) (result interface{}, err error) {
 })
 
 // From registryHandler.go
-.SetRule("color", map_validator.Rules{
+SetRule("color", map_validator.Rules{
     RegexString: `^#([A-Fa-f0-9]{6}|[A-Fa-f0-9]{3})$`,
     CustomMsg: map_validator.CustomMsg{
         OnRegexString: map_validator.SetMessage("Color field should be in hex format"),
@@ -1198,17 +1207,16 @@ CustomMsg: map_validator.CustomMsg{
 ### Available Custom Message Types
 ```go
 CustomMsg: map_validator.CustomMsg{
-    OnType:        map_validator.SetMessage("Field type is invalid"),           // When type mismatch
-    OnMin:         map_validator.SetMessage("Value is too small"),              // When value < min
-    OnMax:         map_validator.SetMessage("Value exceeds maximum"),           // When value > max
-    OnRegexString: map_validator.SetMessage("Format is invalid"),               // When regex fails
-    OnEnum:        map_validator.SetMessage("Value not in allowed list"),       // When enum validation fails
-    OnNull:        map_validator.SetMessage("Field cannot be null"),           // When null not allowed
-    OnRequired:    map_validator.SetMessage("Field is required"),              // When field missing
-    OnRequiredIf:  map_validator.SetMessage("Field required when X is present"), // When RequiredIf fails
-    OnUnique:      map_validator.SetMessage("Field must be different from X"),   // When Unique fails
+    OnTypeNotMatch:      map_validator.SetMessage("Field type is invalid"),         // When type mismatch
+    OnMin:               map_validator.SetMessage("Value is too small"),            // When value < min
+    OnMax:               map_validator.SetMessage("Value exceeds maximum"),         // When value > max
+    OnRegexString:       map_validator.SetMessage("Format is invalid"),             // When regex fails
+    OnEnumValueNotMatch: map_validator.SetMessage("Value not in allowed list"),     // When enum validation fails
+    OnUnique:            map_validator.SetMessage("Field must be different from X"), // When Unique fails
 }
 ```
+
+Missing/null fields, `RequiredIf`, `RequiredWithout`, `Email`, `UUID` and IP checks have no custom message: they always return the default one.
 
 ### Best Practices for Custom Messages
 
@@ -1247,8 +1255,8 @@ OnMax: map_validator.SetMessage("Username cannot exceed 20 characters")
 #### 4. **Consistent Message Format**
 ```go
 // Use consistent format across your project
-"OnRegexString: common_utils.ToPointer("the [field] field should not contains special character")
-"OnRegexString: common_utils.ToPointer("Repository pattern should not contains special character and space")
+OnRegexString: common_utils.ToPointer("the [field] field should not contains special character")
+OnRegexString: common_utils.ToPointer("Repository pattern should not contains special character and space")
 ```
 
 ### When to Use Custom Messages
@@ -1261,14 +1269,14 @@ OnMax: map_validator.SetMessage("Username cannot exceed 20 characters")
 
 ```go
 // Example: User registration form
-.SetRule("password", map_validator.Rules{
+SetRule("password", map_validator.Rules{
     Type: reflect.String,
     Min:  map_validator.SetTotal(8),
     Max:  map_validator.SetTotal(64),
-    RegexString: `^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[@$!%*?&])[A-Za-z\d@$!%*?&]`,
+    RegexString: `^[A-Za-z\d@$!%*?&]+$`, // Go regexp has no lookahead such as (?=...)
     CustomMsg: map_validator.CustomMsg{
         OnMin:         map_validator.SetMessage("Password must be at least 8 characters"),
-        OnRegexString: map_validator.SetMessage("Password must contain uppercase, lowercase, number, and special character"),
+        OnRegexString: map_validator.SetMessage("Password can only contain letters, numbers, and @$!%*?&"),
     },
 })
 ```
@@ -1281,7 +1289,7 @@ OnMax: map_validator.SetMessage("Username cannot exceed 20 characters")
 
 ```go
 // Example: Internal admin operation
-.SetRule("internal_id", map_validator.Rules{
+SetRule("internal_id", map_validator.Rules{
     Type: reflect.String,
     Max:  map_validator.SetTotal(50),
     // No CustomMsg - default message is fine for internal use
@@ -1292,15 +1300,15 @@ OnMax: map_validator.SetMessage("Username cannot exceed 20 characters")
 
 ### 1. Nested Object Validation
 ```go
-.SetRule("metadata", map_validator.Rules{
+SetRule("metadata", map_validator.Rules{
     Type: reflect.String,
-    Object: map_validator.BuildRoles()
-        .SetRule("labels", map_validator.Rules{
+    Object: map_validator.BuildRoles().
+        SetRule("labels", map_validator.Rules{
             Type: reflect.String,
             Max:  map_validator.SetTotal(500),
             Null: true,
-        })
-        .SetRule("annotations", map_validator.Rules{
+        }).
+        SetRule("annotations", map_validator.Rules{
             Type: reflect.String,
             Max:  map_validator.SetTotal(1000),
             Null: true,
@@ -1310,35 +1318,35 @@ OnMax: map_validator.SetMessage("Username cannot exceed 20 characters")
 
 ### 2. Webhook Event Validation (Complex Nested)
 ```go
-.SetRule("event_data", map_validator.Rules{
+SetRule("event_data", map_validator.Rules{
     Type: reflect.String,
-    Object: map_validator.BuildRoles()
-        .SetRule("push_data", map_validator.Rules{
-            Object: map_validator.BuildRoles()
-                .SetRule("ref", map_validator.Rules{
+    Object: map_validator.BuildRoles().
+        SetRule("push_data", map_validator.Rules{
+            Object: map_validator.BuildRoles().
+                SetRule("ref", map_validator.Rules{
                     Type: reflect.String,
                     Max:  map_validator.SetTotal(255),
-                })
-                .SetRule("ref_type", map_validator.Rules{
+                }).
+                SetRule("ref_type", map_validator.Rules{
                     Type: reflect.String,
                     Max:  map_validator.SetTotal(50),
-                })
-                .SetRule("ref_full_name", map_validator.Rules{
+                }).
+                SetRule("ref_full_name", map_validator.Rules{
                     Type: reflect.String,
                     Max:  map_validator.SetTotal(512),
                 }),
-        })
-        .SetRule("repository", map_validator.Rules{
-            Object: map_validator.BuildRoles()
-                .SetRule("name", map_validator.Rules{
+        }).
+        SetRule("repository", map_validator.Rules{
+            Object: map_validator.BuildRoles().
+                SetRule("name", map_validator.Rules{
                     Type: reflect.String,
                     Max:  map_validator.SetTotal(255),
-                })
-                .SetRule("full_name", map_validator.Rules{
+                }).
+                SetRule("full_name", map_validator.Rules{
                     Type: reflect.String,
                     Max:  map_validator.SetTotal(512),
-                })
-                .SetRule("date_created", map_validator.Rules{
+                }).
+                SetRule("date_created", map_validator.Rules{
                     Type: reflect.Int64,
                     Null: true,
                 }),
@@ -1348,14 +1356,14 @@ OnMax: map_validator.SetMessage("Username cannot exceed 20 characters")
 
 ### 3. List Validation
 ```go
-.SetRule("tags", map_validator.Rules{
+SetRule("tags", map_validator.Rules{
     Type: reflect.String,
-    ListObject: map_validator.BuildRoles()
-        .SetRule("name", map_validator.Rules{
+    ListObject: map_validator.BuildRoles().
+        SetRule("name", map_validator.Rules{
             Type: reflect.String,
             Max:  map_validator.SetTotal(128),
-        })
-        .SetRule("digest", map_validator.Rules{
+        }).
+        SetRule("digest", map_validator.Rules{
             Type: reflect.String,
             Max:  map_validator.SetTotal(128),
         }),
@@ -1364,27 +1372,21 @@ OnMax: map_validator.SetMessage("Username cannot exceed 20 characters")
 
 ### 4. Array of Strings with Enum
 ```go
-.SetRule("allowed_operations", map_validator.Rules{
-    Type: reflect.String,
-    List: map_validator.BuildListRoles()
-        .SetRule("[]", map_validator.Rules{
-            Enum: &map_validator.EnumField[any]{
-                Items: []string{"read", "write", "delete", "admin"},
-            },
-        }),
-})
+SetRule("allowed_operations", map_validator.List(
+    map_validator.StrEnum("read", "write", "delete", "admin"),
+))
 ```
 
 ## Settings
 
 ### Strict Mode
 ```go
-.SetSetting(*map_validator.BuildSetting().MakeStrict())
+SetSetting(*map_validator.BuildSetting().MakeStrict())
 // atau
-.SetSetting(map_validator.Setting{Strict: true})
+SetSetting(map_validator.Setting{Strict: true})
 ```
 
-Strict mode rejects undeclared keys with `'<key>' is not allowed key`. It applies to `Load`, `LoadJsonHttp`, and (since v0.0.50) `LoadFormHttp`.
+Strict mode rejects undeclared keys with `'<key>' is not allowed key`. It applies to `Load`, `LoadJsonHttp`, and (since v0.0.50) `LoadFormHttp`. It covers one level only: a nested `Object` or `ListObject` needs its own `SetSetting`, otherwise its undeclared keys are dropped silently.
 
 For forms, every undeclared key in the request body is rejected, including file parts and empty values. URL query keys such as `utm_source` are ignored unless a rule declares them; a declared key is read from the URL only when the body lacks it. When generating strict form rules, declare everything the form sends:
 
@@ -1400,10 +1402,10 @@ rules := map_validator.BuildRoles().
 
 ### Complete Example with Settings
 ```go
-roles := map_validator.BuildRoles()
-    .SetRule("name", map_validator.Rules{Type: reflect.String})
-    .SetRule("public", map_validator.Rules{Type: reflect.Bool})
-    .SetSetting(*map_validator.BuildSetting().MakeStrict())
+roles := map_validator.BuildRoles().
+    SetRule("name", map_validator.Rules{Type: reflect.String}).
+    SetRule("public", map_validator.Rules{Type: reflect.Bool}).
+    SetSetting(*map_validator.BuildSetting().MakeStrict())
 
 jsonDataRoles := map_validator.NewValidateBuilder().SetRules(roles)
 ```
@@ -1540,34 +1542,34 @@ Bandingkan dengan Example 1 di bawah yang memakai pipeline 5-langkah dan struct 
 ### Example 1: Create Registry Request
 ```go
 // Build validation rules
-roles := map_validator.BuildRoles()
-    .SetRule("name", map_validator.Rules{
+roles := map_validator.BuildRoles().
+    SetRule("name", map_validator.Rules{
         Type:        reflect.String,
         Max:         map_validator.SetTotal(255),
         RegexString: constant.RegexExcludeSpecialCharSpace,
         CustomMsg: map_validator.CustomMsg{
             OnRegexString: common_utils.ToPointer("the name field should not contains special character and space"),
         },
-    })
-    .SetRule("description", map_validator.Rules{
+    }).
+    SetRule("description", map_validator.Rules{
         Type: reflect.String,
         Max:  map_validator.SetTotal(1000),
         Null: true,
-    })
-    .SetRule("purpose", map_validator.Rules{
+    }).
+    SetRule("purpose", map_validator.Rules{
         Type: reflect.String,
         Max:  map_validator.SetTotal(255),
-    })
-    .SetRule("public", map_validator.Rules{
+    }).
+    SetRule("public", map_validator.Rules{
         Type: reflect.Bool,
-    })
-    .SetRule("agreeSA", map_validator.Rules{
+    }).
+    SetRule("agreeSA", map_validator.Rules{
         Type: reflect.Bool,
-    })
-    .SetRule("agreeSoW", map_validator.Rules{
+    }).
+    SetRule("agreeSoW", map_validator.Rules{
         Type: reflect.Bool,
-    })
-    .SetRule("ip_address", map_validator.Rules{
+    }).
+    SetRule("ip_address", map_validator.Rules{
         Type:  reflect.String,
         IPV4:  true,
         Max:   map_validator.SetTotal(15),
@@ -1601,36 +1603,40 @@ jsonData.Bind(&request)
 
 ### Example 2: Update User with Conditional Fields
 ```go
-roles := map_validator.BuildRoles()
-    .SetRule("id", map_validator.Rules{
+roles := map_validator.BuildRoles().
+    SetRule("id", map_validator.Rules{
         Type: reflect.Int,
-    })
-    .SetRule("full_name", map_validator.Rules{
+    }).
+    SetRule("full_name", map_validator.Rules{
         Type:        reflect.String,
         Max:         map_validator.SetTotal(100),
         Null:        true,
         RegexString: constant.RegexExcludeSpecialChar,
-    })
-    .SetRule("email", map_validator.Rules{
+    }).
+    SetRule("email", map_validator.Rules{
         Type:        reflect.String,
         Max:         map_validator.SetTotal(255),
         RegexString: constant.RegexEmail,
         Null:        true,
-    })
-    .SetRule("role", map_validator.Rules{
+    }).
+    SetRule("role", map_validator.Rules{
         Type: reflect.String,
         Null: true,
         Enum: &map_validator.EnumField[any]{
             Items: []string{"ProjectAdmin", "Developer", "Guest", "Maintainer"},
         },
-    })
-    .SetRule("password", map_validator.Rules{
+    }).
+    SetRule("password", map_validator.Rules{
         Type: reflect.String,
         Min:  map_validator.SetTotal(8),
         Max:  map_validator.SetTotal(64),
         Null: true,
         RequiredIf: []string{"confirm_password"},
         Unique: []string{"old_password"},
+    }).
+    SetRule("old_password", map_validator.Rules{ // Unique only compares fields that have a rule
+        Type: reflect.String,
+        Null: true,
     })
 
 // Apply manipulator for string fields
@@ -1642,70 +1648,58 @@ roles.SetFieldsManipulator([]string{
 
 ### Example 3: Webhook Event Configuration
 ```go
-roles := map_validator.BuildRoles()
-    .SetRule("name", map_validator.Rules{
+roles := map_validator.BuildRoles().
+    SetRule("name", map_validator.Rules{
         Type:        reflect.String,
         Max:         map_validator.SetTotal(255),
         RegexString: constant.RegexExcludeSpecialCharSpace,
         CustomMsg: map_validator.CustomMsg{
             OnRegexString: common_utils.ToPointer("Webhook name should not contains special character"),
         },
-    })
-    .SetRule("description", map_validator.Rules{
+    }).
+    SetRule("description", map_validator.Rules{
         Type: reflect.String,
         Max:  map_validator.SetTotal(1000),
         Null: true,
-    })
-    .SetRule("url", map_validator.Rules{
+    }).
+    SetRule("url", map_validator.Rules{
         Type:        reflect.String,
         Max:         map_validator.SetTotal(2048),
         RegexString: constant.RegexURL,
         CustomMsg: map_validator.CustomMsg{
             OnRegexString: common_utils.ToPointer("Invalid URL format"),
         },
-    })
-    .SetRule("secret_token", map_validator.Rules{
+    }).
+    SetRule("secret_token", map_validator.Rules{
         Type: reflect.String,
         Min:  map_validator.SetTotal(16),
         Max:  map_validator.SetTotal(256),
         Null: true,
-    })
-    .SetRule("project_id", map_validator.Rules{
+    }).
+    SetRule("project_id", map_validator.Rules{
         UUID: true,
-    })
-    .SetRule("enabled_events", map_validator.Rules{
+    }).
+    SetRule("enabled_events", map_validator.List(
+        map_validator.StrEnum("push", "pull_request", "release", "tag", "delete"),
+    )).
+    SetRule("config", map_validator.Rules{
         Type: reflect.String,
-        List: map_validator.BuildListRoles()
-            .SetRule("[]", map_validator.Rules{
-                Enum: &map_validator.EnumField[any]{
-                    Items: []string{
-                        "push",
-                        "pull_request",
-                        "release",
-                        "tag",
-                        "delete",
-                    },
-                },
-            }),
-    })
-    .SetRule("config", map_validator.Rules{
-        Type: reflect.String,
-        Object: map_validator.BuildRoles()
-            .SetRule("retry_count", map_validator.Rules{
+        Object: map_validator.BuildRoles().
+            SetRule("retry_count", map_validator.Rules{
                 Type: reflect.Int,
                 Min:  map_validator.SetTotal(0),
                 Max:  map_validator.SetTotal(5),
                 Null: true,
                 IfNull: 3,
-            })
-            .SetRule("timeout", map_validator.Rules{
+            }).
+            SetRule("timeout", map_validator.Rules{
                 Type: reflect.Int,
                 Min:  map_validator.SetTotal(5),
                 Max:  map_validator.SetTotal(300),
                 Null: true,
                 IfNull: 30,
-            })
-            .SetRule("content_type", map_validator.Rules{
+            }).
+            SetRule("content_type", map_validator.Rules{
                 Type: reflect.String,
                 Enum: &map_validator.EnumField[any]{
                     Items: []string{"json", "form"},
@@ -1713,8 +1707,8 @@ roles := map_validator.BuildRoles()
                 Null: true,
                 IfNull: "json",
             }),
-    })
-    .SetSetting(*map_validator.BuildSetting().MakeStrict())
+    }).
+    SetSetting(*map_validator.BuildSetting().MakeStrict())
 
 // Apply manipulators
 roles.
@@ -1743,7 +1737,7 @@ roles.
 #### ❌ AVOID - Heavy Operations in Validation
 ```go
 // Don't do expensive operations
-.SetRule("email", map_validator.Rules{
+SetRule("email", map_validator.Rules{
     Type: reflect.String,
     // ❌ WRONG - No database checks, no external API calls
 })
@@ -1752,14 +1746,18 @@ roles.
 #### ⚠️ COMPLEX NESTED VALIDATIONS
 ```go
 // This pattern exists but has performance impact
-.SetRule("event_data", map_validator.Rules{
-    Object: map_validator.BuildRoles()
-        .SetRule("resources", map_validator.Rules{
-            ListObject: map_validator.BuildRoles()
-                .SetRule("scan_overview", map_validator.Rules{
-                    Object: map_validator.BuildRoles()
-                        .SetRule("summary", map_validator.Rules{
-                            Object: map_validator.BuildRoles() // 5+ levels deep!
+SetRule("event_data", map_validator.Rules{
+    Object: map_validator.BuildRoles().
+        SetRule("resources", map_validator.Rules{
+            ListObject: map_validator.BuildRoles().
+                SetRule("scan_overview", map_validator.Rules{
+                    Object: map_validator.BuildRoles().
+                        SetRule("summary", map_validator.Rules{
+                            Object: map_validator.BuildRoles(), // 5+ levels deep!
+                        }),
+                }),
+        }),
+})
 ```
 
 #### ✅ PERFORMANCE TIPS
@@ -1773,10 +1771,10 @@ roles.
 #### ✅ INPUT SANITIZATION
 ```go
 // Always sanitize strings
-.SetFieldsManipulator([]string{"name", "description"}, map_validator_utils.TrimValidation)
+SetFieldsManipulator([]string{"name", "description"}, map_validator_utils.TrimValidation)
 
 // Use regex to prevent injection
-.SetRule("field", map_validator.Rules{
+SetRule("field", map_validator.Rules{
     RegexString: constant.RegexExcludeSpecialChar,
 })
 ```
@@ -1784,7 +1782,7 @@ roles.
 #### ✅ ENUM VALIDATION FOR SECURITY
 ```go
 // Prevent unauthorized values
-.SetRule("role", map_validator.Rules{
+SetRule("role", map_validator.Rules{
     Enum: &map_validator.EnumField[any]{
         Items: []string{"ProjectAdmin", "Developer", "Guest"},
     },
@@ -1794,14 +1792,15 @@ roles.
 #### ✅ UUID VALIDATION
 ```go
 // Prevent ID injection
-.SetRule("project_id", map_validator.Rules{UUID: true})
+SetRule("project_id", map_validator.Rules{UUID: true})
 ```
 
 #### ❌ SECURITY ANTI-PATTERNS
 ```go
 // Don't validate passwords beyond format
-.SetRule("password", map_validator.Rules{
-    Min: map_validator.SetTotal(8), // OK
+SetRule("password", map_validator.Rules{
+    Type: reflect.String,
+    Min:  map_validator.SetTotal(8), // OK
     // ❌ DON'T check password strength here - do it in service layer
 })
 ```
@@ -1811,13 +1810,13 @@ roles.
 ### 7. **PERFORMANCE CONSIDERATIONS**
 ```go
 // ✅ GOOD - Validation is lightweight and fast
-.SetRule("name", map_validator.Rules{
+SetRule("name", map_validator.Rules{
     Type: reflect.String,
     Max:  map_validator.SetTotal(255),
 })
 
 // ❌ AVOID - Don't do expensive operations in validation
-.SetRule("email", map_validator.Rules{
+SetRule("email", map_validator.Rules{
     Type: reflect.String,
     // Don't check database here!
 })
@@ -1846,10 +1845,10 @@ if err != nil {
 ```go
 // ✅ CORRECT - All validation rules in one place
 func (h *restHandler) CreateUser(c *gin.Context) {
-    roles := map_validator.BuildRoles()
-        .SetRule("email", emailRules)
-        .SetRule("password", passwordRules)
-        .SetRule("name", nameRules)
+    roles := map_validator.BuildRoles().
+        SetRule("email", emailRules).
+        SetRule("password", passwordRules).
+        SetRule("name", nameRules)
 
     // Don't split validation logic across multiple functions
 }
@@ -1858,12 +1857,12 @@ func (h *restHandler) CreateUser(c *gin.Context) {
 ### 10. **TYPE SAFETY**
 ```go
 // ✅ Use specific types
-.SetRule("age", map_validator.Rules{
+SetRule("age", map_validator.Rules{
     Type: reflect.Int,  // Not reflect.String
 })
 
 // ✅ Convert after validation
-age := int(jsonData.Get("age").(float64))
+age := int(jsonData.GetData()["age"].(float64))
 ```
 
 ## 🚨 ANTI-PATTERNS TO AVOID
@@ -1873,11 +1872,13 @@ age := int(jsonData.Get("age").(float64))
 // ❌ WRONG - Don't use in service layer
 func (s *service) CreateLabel(data Data) error {
     // Validation should be in controller layer
+    return nil
 }
 
 // ❌ WRONG - Don't use in repository layer
 func (r *repository) Save(data Data) error {
     // Validation should be in controller layer
+    return nil
 }
 
 // ✅ CORRECT - In any controller layer
@@ -1904,37 +1905,43 @@ c.JSON(http.StatusBadRequest, gin_utils.MessageResponse{Message: err.Error()})
 ### 3. **Magic Numbers Without Context**
 ```go
 // ❌ WRONG - Unclear magic numbers
-.SetRule("timestamp", map_validator.Rules{
-    Max: map_validator.SetTotal(17225601611111), // What is this?
+SetRule("timestamp", map_validator.Rules{
+    Type: reflect.Int64,
+    Max:  map_validator.SetTotal(17225601611111), // What is this?
 })
 
 // ✅ BETTER - Add comments for clarity
-.SetRule("timestamp", map_validator.Rules{
-    Max: map_validator.SetTotal(17225601611111), // Max timestamp for year 2024
+SetRule("timestamp", map_validator.Rules{
+    Type: reflect.Int64,
+    Max:  map_validator.SetTotal(17225601611111), // Upper bound in milliseconds (year 2515)
 })
 ```
 
 ### 4. **Overly Complex Validations**
 ```go
 // ❌ AVOID - 5+ levels of nesting
-.SetRule("event_data", map_validator.Rules{
-    Object: map_validator.BuildRoles()
-        .SetRule("level1", map_validator.Rules{
-            Object: map_validator.BuildRoles()
-                .SetRule("level2", map_validator.Rules{
-                    Object: map_validator.BuildRoles()
-                        .SetRule("level3", map_validator.Rules{
-                            Object: map_validator.BuildRoles()... // Too deep!
+SetRule("event_data", map_validator.Rules{
+    Object: map_validator.BuildRoles().
+        SetRule("level1", map_validator.Rules{
+            Object: map_validator.BuildRoles().
+                SetRule("level2", map_validator.Rules{
+                    Object: map_validator.BuildRoles().
+                        SetRule("level3", map_validator.Rules{
+                            Object: map_validator.BuildRoles(), // Too deep!
+                        }),
+                }),
+        }),
+})
 ```
 
 ### 5. **Inconsistent TrimValidation Usage**
 ```go
 // ❌ INCONSISTENT - Some fields trimmed, others not
-.SetManipulator("name", map_validator_utils.TrimValidation)
+SetManipulator("name", map_validator_utils.TrimValidation)
 // Missing TrimValidation for "description"
 
 // ✅ CONSISTENT - Apply to all string fields
-.SetFieldsManipulator([]string{
+SetFieldsManipulator([]string{
     "name", "description", "purpose", "notes",
 }, map_validator_utils.TrimValidation)
 ```
@@ -1942,12 +1949,13 @@ c.JSON(http.StatusBadRequest, gin_utils.MessageResponse{Message: err.Error()})
 ### 6. **Business Logic in Validation**
 ```go
 // ❌ WRONG - Checking business rules
-.SetRule("email", map_validator.Rules{
+SetRule("email", map_validator.Rules{
+    Type: reflect.String,
     // Don't check if email exists in database here!
 })
 
 // ✅ CORRECT - Only format validation
-.SetRule("email", map_validator.Rules{
+SetRule("email", map_validator.Rules{
     RegexString: constant.RegexEmail,
 })
 // Business check in service layer
@@ -1982,7 +1990,7 @@ if exists {
 
 ### Data Access Patterns
 17. **Bind Method**: Use for complex requests (recommended)
-18. **Get Method**: Use for simple cases or direct field access
+18. **GetData Method**: Use for simple cases or direct field access
 19. **Type Assertions**: Always assert to correct types
 20. **Optional Fields**: Check for nil before accessing
 21. **Bind Error Handling**: Always handle Bind method errors properly

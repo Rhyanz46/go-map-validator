@@ -5,7 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to incremental patch versioning (`v0.0.x`).
 
-## [Unreleased]
+## [v0.0.52] - 2026-12-28
+
+Date and time rules. Existing rules behave as before. Only unkeyed struct literals of `Rules` or `MessageMeta` stop compiling, because both have new fields.
 
 ### Added
 
@@ -13,11 +15,19 @@ and this project adheres to incremental patch versioning (`v0.0.x`).
 - `.WithMinTime(t)` and `.WithMaxTime(t)` set inclusive limits (`Rules.MinTime`, `Rules.MaxTime`). `Min`/`Max` on a date rule, or a time limit on another rule, return an error instead of being ignored.
 - Message variables `${expected_min_time}` and `${expected_max_time}` for `OnMin` and `OnMax`. For a date value, `${actual_value}` is also filled in `OnTypeNotMatch`, `OnMin` and `OnMax`.
 
-Existing rules behave as before. Only unkeyed struct literals of `Rules` or `MessageMeta` stop compiling, because both have new fields.
+### Fixed
+
+- Corrected the documentation to match how the library behaves.
+
+### Internal
+
+- Pull requests are tested on Go 1.20 and the latest stable Go, and the run summary shows test coverage.
+- Merging to `main` no longer publishes a version. A maintainer starts each release, which needs passing tests and a `CHANGELOG.md` entry.
+- Security vulnerabilities are now reported privately on GitHub, with email as a fallback (see `SECURITY.md`).
 
 ## [v0.0.51] - 2026-12-28
 
-A security and bug-fix release for two cases where input got past the rules. No
+A security and bug-fix release for three cases where input got past the rules. No
 exported API is removed or changes signature, but some input that v0.0.50 kept
 or accepted is now stripped or rejected. See Migration notes.
 
@@ -27,9 +37,11 @@ or accepted is now stripped or rejected. See Migration notes.
 - **Forms reject NaN and infinity in number fields.** `LoadFormHttp` accepted `NaN`, so it passed `Float64().Between(1, 2)`, and `Inf` passed `Int()`. Every spelling of NaN and infinity (`nan`, `+Inf`, `-infinity`, ...) now fails like any other text that is not a number, with `should be 'int'` or your `CustomMsg.OnTypeNotMatch`. Numbers too large for `float64`, such as `1e999`, already failed this way, except when the rule also had a regex.
 - **NaN fails `Min` and `Max` with `Load(map)`.** It used to pass every limit, including element limits in lists. It now returns the usual min or max error, or your `CustomMsg.OnMin`/`OnMax`, where `${actual_length}` is `NaN`.
 
+- **File rules reject plain JSON values.** With `LoadJsonHttp`, `Rules{File: true}` accepted any JSON value, so `{"avatar":{"evil":1}}` reached `GetData()` unchecked. It now fails with `is not valid file`, or your `CustomMsg.OnTypeNotMatch`. This also covers file rules inside nested objects and lists, and `ValidateValue` with a JSON source. Uploads through `LoadFormHttp`, missing optional files and `Default(...)` values work as before.
+
 ### Internal
 
-- 10 regression tests in `test/bugfix_v0051_test.go`.
+- 14 regression tests in `test/bugfix_v0051_test.go`.
 
 ### Migration notes
 
@@ -44,6 +56,8 @@ or accepted is now stripped or rejected. See Migration notes.
   ```
 
   Use `Any()` if the value may be something other than an object. Both rules are unchanged. Do not set `Object` together with either flag: `Object` wins, and its undeclared keys are stripped. A manipulator on an empty `NestedObject` still runs, but its return value is now ignored, as it already was for groups with rules.
+- **If clients send a file field as JSON**, such as a URL or base64 text, declare it as `Str()` for that endpoint. A `File` rule only works with `LoadFormHttp`.
+- **With `Load(map)`, a top-level `File` rule still accepts any value**, because your code builds the map. If you fill the map from decoded JSON, use `LoadJsonHttp` instead. Inside a `NestedObject`, a file value is rejected, because the object is converted through JSON and the file is lost.
 - **If a form sends `NaN` or `Inf` on purpose**, declare the field as `Str()` and parse it yourself.
 - **With `Load(map)`, float rules without `Min` or `Max` still accept NaN**, and infinity is still compared with the limits as a number. Inside a `NestedObject`, both are still rejected with `is not valid object`.
 - For a number enum in a form, `NaN` and `Inf` are now reported as text that is not in the enum list; an integer enum used to say `should be 'int'`.

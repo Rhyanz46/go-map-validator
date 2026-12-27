@@ -17,7 +17,7 @@ if err != nil { /* forward as-is; handle ErrNoRules, ErrInvalidJsonFormat, or va
 // req is validated and bound into the typed struct
 ```
 
-Framework-agnostic. Works with `net/http`, gin, echo, fiber. Rules are reusable as package-level vars.
+Framework-agnostic. Works with `net/http`, gin, echo, and fiber (fiber has no `*http.Request`: use `Load` with a map, or its net/http adaptor). Rules are reusable as package-level vars.
 
 ## Core API
 
@@ -31,13 +31,13 @@ Framework-agnostic. Works with `net/http`, gin, echo, fiber. Rules are reusable 
 ## Docs
 
 - [README](https://github.com/Rhyanz46/go-map-validator/blob/main/README.md): install, quick start, features list, HTTP integration, nested objects, list of objects, unique & conditional required, custom messages, manipulators, extensions, strict mode
-- [AI_GUIDE](https://github.com/Rhyanz46/go-map-validator/blob/main/AI_GUIDE.md): **read this first when generating validation code with AI agents** — strict placement rule (controller/view/handler layer only), default behavior, decision tree, 22-item best practices checklist (security, style, logic-vs-business, handler flow, testing, documentation), anti-patterns to refuse on sight
+- [AI_GUIDE](https://github.com/Rhyanz46/go-map-validator/blob/main/AI_GUIDE.md): **read this first when generating validation code with AI agents** — strict placement rule (controller/view/handler layer only), default behavior, decision tree, best practices checklist (security, style, logic-vs-business, handler flow, testing, documentation), anti-patterns to refuse on sight
 - [CHANGELOG](https://github.com/Rhyanz46/go-map-validator/blob/main/CHANGELOG.md): version history, behavior changes, migration notes
 
 ## Examples
 
 - [ExampleValidateJSON](https://github.com/Rhyanz46/go-map-validator/blob/main/test/example_validate_json_test.go): runnable HTTP handler pattern
-- [validate_json_test.go](https://github.com/Rhyanz46/go-map-validator/blob/main/test/validate_json_test.go): 13 scenarios — happy path, invalid JSON, missing field, type mismatch, empty rules, nil request, nested, shared rules across calls, concurrent, empty body, strict mode, default value, list of objects
+- [validate_json_test.go](https://github.com/Rhyanz46/go-map-validator/blob/main/test/validate_json_test.go): happy path, invalid JSON, missing field, type mismatch, empty rules, nil request, nested, shared rules across calls, concurrent, empty body, strict mode, default value, list of objects
 - [Test suite](https://github.com/Rhyanz46/go-map-validator/tree/main/test): nested validation, regex, required-if, required-without, unique values, manipulator, custom messages, integer family coercion, extension
 
 ## Key rules for AI agents
@@ -47,10 +47,10 @@ Framework-agnostic. Works with `net/http`, gin, echo, fiber. Rules are reusable 
 - **Always set `Max`** on string fields (DoS protection). Always use `UUID()` for external IDs. Always use `StrEnum()` / `IntEnum()` for fields with limited values.
 - **Whitelist binding**: undeclared struct fields are silently stripped at Bind. For slices use `List(elem)` (e.g. `List(Str())`, `List(UUID())`). For heterogeneous fields use `Any()` (or `Any().Nullable()`). Without these escape hatches, fields zero-value silently — common AI mistake. `List(Any())` requires a list but leaves its elements free (including `null`); plain `Any()` accepts any value.
 - **Dates**: use `Date()` (`YYYY-MM-DD`), `DateTime()` (RFC3339) or `UnixTime()` (seconds) and bind to `time.Time`; results are in UTC. Limit them with `.WithMinTime(t)` / `.WithMaxTime(t)`, not `.WithMin` / `.WithMax`.
-- **HTTP form limits**: form endpoints (`LoadFormHttp`) accept primitive types (`Str`, `Int`, `Float`, `Bool`, `Email`, `UUID`, `IPv4`, `Date`, `DateTime`, `UnixTime`, `Regex`, enums) and file uploads. Compound structures (`Object`, `ListObject`, `List`, `AnonymousObject`) are not supported in flat HTTP forms and return `ErrUnsupportType`.
+- **HTTP form limits**: form endpoints (`LoadFormHttp`) accept primitive types (`Str`, `Int`, `Int64`, `Float64`, `Bool`, `Email`, `UUID`, `IPv4`, `Date`, `DateTime`, `UnixTime`, `Regex`, enums) and file uploads. Compound structures (`Object`, `ListObject`, `List`, `AnonymousObject`) are not supported in flat HTTP forms and return `ErrUnsupportType`.
 - **Strict mode covers forms** (since v0.0.50): with `Setting{Strict: true}`, undeclared keys in a form body (values and file parts) are rejected, as with JSON; URL query keys are not. Declare extra keys the form sends, e.g. `SetRule("csrf_token", Any().Nullable())` and any named submit button.
 - **`Email()` rejects clearly broken addresses only** (not RFC validation), including whitespace inside the address. Surrounding whitespace passes and stays in the value; remove it with a trim manipulator.
-- **One JSON value per body**: `LoadJsonHttp` / `ValidateJSON` return `ErrInvalidJsonFormat` if anything but whitespace follows it.
+- **One JSON object per body**: `LoadJsonHttp` / `ValidateJSON` return `ErrInvalidJsonFormat` for any other JSON value, such as an array, or if anything but whitespace follows the object. An empty body or `null` counts as an empty object.
 - **Form body wins over the URL**: a declared key is read from the URL query only when the form body lacks it.
 - **No business logic in rules.** No DB lookups, no API calls, no cross-system checks inside `map_validator`. Those belong in the service layer.
 - **Forward errors verbatim** — do not wrap `err.Error()` with prefixes.

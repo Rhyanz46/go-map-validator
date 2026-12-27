@@ -6,6 +6,8 @@ Thank you for your interest in contributing to our project! We greatly appreciat
 
 If you find a bug, have an idea for a new feature, or want to suggest an improvement, please open an [Issue](https://github.com/Rhyanz46/go-map-validator/issues) in this repository. Be sure to clearly explain the issue and provide any relevant additional information.
 
+For security vulnerabilities, do not open an issue. Follow the [security policy](SECURITY.md) instead.
+
 ## Code Contributions
 
 If you'd like to contribute code, here are the general steps you should follow:
@@ -30,8 +32,9 @@ work consistently.
 
 - `dev` is the working branch; `main` is the release branch.
 - Land work on `dev`, then open a PR `dev` → `main`.
-- Versioning is incremental patch `v0.0.x` ([Keep a Changelog](https://keepachangelog.com/) format). Confirm the latest existing tag before choosing the next number.
-- **CI/CD creates the version tag automatically on merge to `main`. Do not create tags manually.**
+- Merging to `main` does not release anything. A maintainer starts each release (see [Releasing](#releasing)).
+- Versioning is incremental patch `v0.0.x`, and the changelog follows the [Keep a Changelog](https://keepachangelog.com/) format.
+- **The release workflow creates the version tag. Do not create tags manually.**
 
 ### Test-first (TDD)
 
@@ -51,19 +54,38 @@ go test -race ./... # race detector
 ```
 
 Pull requests to `main` and `dev` also run `go build`, `go vet`, and
-`go test -race` in CI with Go 1.20 (`.github/workflows/test.yml`), the minimum
-version the library supports.
+`go test -race` in CI (`.github/workflows/test.yml`), on Go 1.20 (the minimum
+version the library supports) and on the latest stable Go. The `test` check
+passes only when both versions pass. The run summary shows the total test
+coverage of `./map_validator`; run `make test-for-publish` to see it locally.
 
 ### Docs to keep in sync
 
 When the public API or behavior changes, update:
 
-- `CHANGELOG.md` — entry for the new version (Added / Fixed / Internal / Migration notes).
+- `CHANGELOG.md` — entry under `## [Unreleased]` (Added / Fixed / Internal / Migration notes).
 - `README.md` — feature docs and Quick Start.
 - `AI_GUIDE.md` — guidance for AI agents generating validation code.
 - `llms.txt` (pointer-style) and `llms-full.txt` (self-contained) — AI-agent digests; keep the constructor catalog and critical sections current.
 
 For pure internal bug fixes, `CHANGELOG.md` + tests are usually enough.
+
+### Releasing
+
+Releases are made by the **Release** workflow (`.github/workflows/go.yml`), and
+only when a maintainer starts it:
+
+1. Find the highest `vX.Y.Z` tag to work out the next version. For a patch
+   release, `v0.0.9` is followed by `v0.0.10`.
+2. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [vX.Y.Z]` with that
+   version, and merge the change to `main`.
+3. On GitHub, open **Actions > Release > Run workflow**, keep the branch on
+   `main`, and choose `patch` (default), `minor`, or `major`.
+
+The workflow computes the version from the tags, runs the same checks as a pull
+request, then creates the tag and the GitHub release with generated notes. It
+stops without releasing if the branch is not `main`, a check fails, or
+`CHANGELOG.md` has no heading for the new version.
 
 ## License
 
