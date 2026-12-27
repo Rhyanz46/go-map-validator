@@ -107,6 +107,10 @@ type ListRules struct {
 	Min    *int64
 	Max    *int64
 	Unique bool
+
+	// NullableItems lets elements of a primitive list be null. Rules.Null is
+	// about the list itself. List(Int().Nullable()) sets both.
+	NullableItems bool
 }
 
 type Rules struct {

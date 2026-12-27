@@ -319,6 +319,7 @@ Rules:
 - Element constraints (`Min`, `Max`, `MinTime`, `MaxTime`, `Regex`, `Enum`, `UUID`, `Email`, `IPv4`) belong to the inner rule.
 - Container size constraints chain after `List(...)` via `.WithMin` / `.WithMax` / `.Between`.
 - `CustomMsg` on the inner rule (e.g. `Str().WithMax(3).WithMsg(CustomMsg{OnMax: ...})`) propagates to element-level errors with `${actual_length}` / `${expected_max_length}`. If the element has no limit of its own, `OnMin`/`OnMax` describe the item count instead.
+- `List(elem).Nullable()` makes the list optional; a `null` element is still an error. `List(elem.Nullable())` (or `ListRules{NullableItems: true}`) also allows `null` elements; bind them to pointers, e.g. `[]*int`. `ListOfObject` never allows `null` items.
 - `List(Any())` requires a list but leaves elements free (mixed types and `null` pass). Limits chained after `List(...)` and `ListRules{Unique: true}` apply; `Min`/`Max` on the inner `Any()` are ignored.
 - Bind to typed slices: `[]string`, `[]int`, `[]uuid.UUID`, `[]float64`, `[]time.Time` all work — JSON unmarshal handles type conversion via TextUnmarshaler.
 
@@ -687,7 +688,15 @@ rules := map_validator.BuildRoles().
 
 ## Changelog Highlights
 
-### v0.0.53 (current)
+### v0.0.54 (current)
+
+- Breaking: `RequiredIf` requires every field that names the dependency, not just one of them.
+- Breaking: `List(elem).Nullable()` and `ListOfObject(...).Nullable()` reject `null` items; use `List(elem.Nullable())` to allow them.
+- Breaking: `Regex` on a non-text type, such as `Int().Regex(...)`, is an `invalid_rule` error. Use `Str().Regex(...)`.
+- Breaking: `ValidateValue` checks the fields inside `NestedObject` and `ListOfObject` and returns only the declared keys.
+- Default limit messages are `should have at most 3 characters`, `should have at least 2 items` or `should be at most 3`. Float rules say `float64` instead of `int`.
+
+### v0.0.53
 
 - Added `RunValidateAll` and `ValidateJSONAll[T]`, which return all validation errors with field paths, and error codes (`FieldError.Code`, `CodeOf(err)`).
 

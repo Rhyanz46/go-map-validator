@@ -92,13 +92,13 @@ func TestRunValidateAllCollectsNestedErrors(t *testing.T) {
 		"tags": arr{"ok", "long one", 5},
 	},
 		"address.city: we need 'city' field",
-		"address.zip: the field 'zip' should be or lower than 5",
+		"address.zip: the field 'zip' should have at most 5 characters",
 		"email: the field 'email' is not valid email",
 		"items[0].name: we need 'name' field",
-		"items[0].qty: the field 'qty' should be or greater than 1",
+		"items[0].qty: the field 'qty' should be at least 1",
 		"items[2].name: the field 'name' should be 'string'",
 		"items[3]: the field 'items' should be 'invalid'",
-		"tags[1]: the field 'tags' should be or lower than 3",
+		"tags[1]: the field 'tags' should have at most 3 characters",
 		"tags[2]: the field 'tags' should be string",
 	)
 }
@@ -148,14 +148,14 @@ func TestRunValidateAllItemCountUsesAllItems(t *testing.T) {
 		"items[0].name: we need 'name' field")
 	checkAll(t, rules, obj{"items": arr{obj{}}},
 		"items[0].name: we need 'name' field",
-		"items: the field 'items' should be or greater than 2")
+		"items: the field 'items' should have at least 2 items")
 }
 
 func TestRunValidateAllPrimitiveListContainer(t *testing.T) {
 	rules := mv.BuildRoles().SetRule("tags", mv.List(mv.Str()).WithMax(2)).Done()
 	checkAll(t, rules, obj{"tags": arr{"a", 1, "b"}},
 		"tags[1]: the field 'tags' should be string",
-		"tags: the field 'tags' should be or lower than 2")
+		"tags: the field 'tags' should have at most 2 items")
 }
 
 func uniqueStringList() mv.Rules {
@@ -181,7 +181,7 @@ func TestRunValidateAllUniqueListSkippedAfterElementError(t *testing.T) {
 	checkAll(t, mv.BuildRoles().SetRule("tags", tags.WithMax(1)).Done(), obj{"tags": arr{1, 1}},
 		"tags[0]: the field 'tags' should be string",
 		"tags[1]: the field 'tags' should be string",
-		"tags: the field 'tags' should be or lower than 1")
+		"tags: the field 'tags' should have at most 1 item")
 }
 
 // Comparing large invalid elements in pairs took seconds for a 1 MB body.

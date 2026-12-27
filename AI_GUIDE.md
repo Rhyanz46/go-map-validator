@@ -1146,7 +1146,7 @@ SetRule("name", map_validator.Rules{
     Type: reflect.String,
     Max:  map_validator.SetTotal(255),
 })
-// Will use default error message: "the field 'name' should be or lower than 255"
+// Will use default error message: "the field 'name' should have at most 255 characters"
 
 SetRule("email", map_validator.Rules{
     Type:        reflect.String,

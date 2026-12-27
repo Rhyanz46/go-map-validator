@@ -333,7 +333,7 @@ func TestInvalidSlice(t *testing.T) {
 	if err != nil {
 		t.Errorf("Expected not have error, but got error : %s", err)
 	}
-	expected := "the field 'hobby' should be or lower than 2"
+	expected := "the field 'hobby' should have at most 2 items"
 	_, err = check.RunValidate()
 	if err.Error() != expected {
 		t.Errorf("Expected %s, but we got : %s", expected, err)

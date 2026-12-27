@@ -146,11 +146,7 @@ func TestListObjectItemUnique(t *testing.T) {
 func TestListRulesUniqueEnforced(t *testing.T) {
 	rule := map_validator.List(map_validator.Str())
 	// emulate BuildListRoles().SetListRule(ListRules{Unique: true})
-	rule.List.SetListRule(struct {
-		Min    *int64
-		Max    *int64
-		Unique bool
-	}{Unique: true})
+	rule.List.SetListRule(map_validator.ListRules{Unique: true})
 	rules := map_validator.BuildRoles().SetRule("tags", rule).Done()
 
 	op, err := map_validator.NewValidateBuilder().SetRules(rules).Load(map[string]interface{}{

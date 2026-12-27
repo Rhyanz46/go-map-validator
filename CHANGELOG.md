@@ -5,21 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to incremental patch versioning (`v0.0.x`).
 
-## [Unreleased]
+## [v0.0.54] - 2026-12-28
 
-**BREAKING: `RequiredIf` now requires every field that names the dependency.**
-Some input that v0.0.53 accepts is rejected. No exported API changes, so your
-code still compiles and the difference only shows at runtime.
+**BREAKING: some input that v0.0.53 accepts is rejected, and default limit messages have new wording.** Your code still compiles, unless it uses an unkeyed `ListRules` literal, but the differences only show at runtime. The migration guide lists what to check.
 
 ### Changed
 
-- **`RequiredIf` is checked for each field.** When several fields shared one dependency, filling any one of them satisfied all of them. Now, when the dependency is present and not null, each of these fields must be filled. This applies at the top level, in nested objects, and in list items.
-- The error text keeps its format but lists only the missing fields, in alphabetical order and without duplicates.
-- `RequiredWithout` is unchanged: one filled field is still enough for the whole group.
+- **`RequiredIf` is checked for each field.** When several fields shared one dependency, filling any one of them satisfied all of them. Now each of them must be filled when the dependency is present and not null. The error lists only the missing fields, sorted and without duplicates. `RequiredWithout` is unchanged: one filled field is enough for the group.
+- **A nullable list no longer allows null items.** `List(Int().WithMin(5)).Nullable()` accepted `[null]`, which bound to `[0]`. The same happened with `Default(...)`, `RequiredIf` and `RequiredWithout` on the list, and with `ListOfObject`. `null` items now fail with code `required`. `List(Any())` still accepts them.
+- **`Regex` needs a text rule.** A regex replaced the type check, so `Int().Regex("^[a-z]+$")` accepted `"abc"` and rejected numbers. A regex on any type but `Str()` now returns an `invalid_rule` error. Rules with only `RegexString` work as before.
+- **`ValidateValue` checks inside objects.** With `NestedObject` and `ListOfObject` it only checked that the value was an object or a list. It now applies the inner rules, strict mode and manipulators, and returns only the declared keys, like `RunValidate`.
+- **Limit messages are readable.** `should be or lower than 3` is now `should have at most 3 characters`, `should have at most 3 items` or `should be at most 3`; the minimum uses `at least`.
+- **Float rules name their type.** A wrong value for `Float64()` in JSON or a form said `should be 'int'` (`should be integer` in a list); it now says `float64`. `${expected_type}` changes in the same way.
+
+### Added
+
+- `ListRules.NullableItems` allows null items in a primitive list. `List(elem.Nullable())` sets it.
 
 ### Migration guide
 
-**Affects you if** two or more fields in the same rules group name the same field in `RequiredIf`. A dependency named by only one field behaves as before.
+| You use | What to do |
+|---|---|
+| Two or more fields with the same `RequiredIf` dependency | See below |
+| `List(elem).Nullable()` with clients that send `null` items | Use `List(elem.Nullable())` and bind to pointers, such as `[]*int` |
+| `Rules{Null: true, List: ...}` with `null` items | Set `ListRules{NullableItems: true}` |
+| `ListOfObject(...).Nullable()` with `null` items | Clients must leave these items out |
+| `Int().Regex(...)`, `Rules{Type: reflect.Int, RegexString: ...}` or similar | Use `Str().Regex(...)` for text; use `WithMin`/`WithMax` or an enum for numbers |
+| `ValidateValue` with an object rule | Declare every key you read from the result |
+| Code or tests that compare default messages | Update the text, or better, compare `CodeOf(err)` |
+
+`RequiredIf` example:
 
 ```go
 rules := map_validator.BuildRoles().
@@ -35,8 +50,6 @@ rules := map_validator.BuildRoles().
 - If every field is needed, keep the rules and make sure clients send all of them.
 - If a field is optional, replace its `WithRequiredIf(...)` with `Nullable()`, or give it a `Default(v)`. A default fills only its own field; it used to satisfy the whole group.
 - If you relied on "at least one of these", no rule does that for a filled dependency. Make the fields `Nullable()` and check them in your handler after `Bind()`.
-
-These rule changes also work on v0.0.53, so you can deploy them before upgrading.
 
 ## [v0.0.53] - 2026-12-28
 

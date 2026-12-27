@@ -9,6 +9,16 @@ Simple, declarative validation for Go maps and HTTP payloads with nested and lis
 
 Examples: see the test suite: https://github.com/Rhyanz46/go-map-validator/tree/main/test
 
+## What's new in v0.0.54
+
+**Breaking: v0.0.54 rejects some input that v0.0.53 accepts, and default limit messages have new wording.** Check these points before upgrading. [CHANGELOG.md](CHANGELOG.md) has a migration guide.
+
+- **`RequiredIf`**: when several fields name the same dependency, all of them are required, not just one.
+- **`null` list items**: `List(Int()).Nullable()` accepts a missing list but no longer `[null]`. Use `List(Int().Nullable())` to allow both.
+- **`Regex` on numbers or booleans**: `Int().Regex(...)` returns an error. Use `Str().Regex(...)`.
+- **`ValidateValue`**: objects are checked inside, and undeclared keys are removed.
+- **Messages**: `should be or lower than 3` is now `should have at most 3 characters` (or `items`), or `should be at most 3` for numbers. To react to errors in code, use [error codes](#error-codes).
+
 ## What's new in v0.0.50
 
 **Breaking: v0.0.50 rejects some input that v0.0.49 accepts.** No exported API changes, so your code still compiles, but check these five points before upgrading:
@@ -377,6 +387,8 @@ SetRule("settings", map_validator.Any().Nullable())   // optional, any value
 ```
 
 `Any()` short-circuits all type/format/range checks. The value (map, array, primitive, or null when `Nullable()`) is preserved as-is for `Bind()`. Pair with `.Nullable()` if the field is optional; otherwise the field is required.
+
+`List(elem).Nullable()` makes the list itself optional; `null` items are still rejected. To allow them too, use `List(elem.Nullable())` and bind to pointers, such as `[]*int`.
 
 Use `List(Any())` when the field must be a list but its elements can be anything, including `null` and mixed types. Limits chained after `List(...)` apply to the item count:
 

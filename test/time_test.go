@@ -398,7 +398,7 @@ func TestTimeCustomMessages(t *testing.T) {
 
 	// with a time limit on the elements, OnMin does not describe the item count
 	_, err := timeRunJSON(timeRule(mv.List(mv.Date().WithMinTime(limit)).WithMin(1).WithMsg(msg)), `{"t":[]}`)
-	wantErr(t, err, "the field 't' should be or greater than 1")
+	wantErr(t, err, "the field 't' should have at least 1 item")
 }
 
 func TestTimeList(t *testing.T) {
@@ -430,9 +430,9 @@ func TestTimeList(t *testing.T) {
 	_, err = timeRunJSON(rules, `{"t":["2026-01-02",null]}`)
 	wantErr(t, err, "we need 't' field")
 	_, err = timeRunJSON(rules, `{"t":[]}`)
-	wantErr(t, err, "the field 't' should be or greater than 1")
+	wantErr(t, err, "the field 't' should have at least 1 item")
 	_, err = timeRunJSON(rules, `{"t":["2026-01-02","2026-01-02","2026-01-02"]}`)
-	wantErr(t, err, "the field 't' should be or lower than 2")
+	wantErr(t, err, "the field 't' should have at most 2 items")
 	_, err = timeRunJSON(rules, `{"t":"2026-01-02"}`)
 	wantErr(t, err, "the field 't' is not valid list")
 
