@@ -85,13 +85,35 @@ if errors.As(err, &ve) {
 }
 ```
 
-- `ValidationErrors{Errors []*FieldError; Truncated bool}`, `FieldError{Path string; Err error}`.
+- `ValidationErrors{Errors []*FieldError; Truncated bool}`, `FieldError{Path string; Code ErrorCode; Err error}`.
 - Paths: `address.city`, `items[2].name`, `tags[1]`; unusual keys are quoted: `["x.y"]`.
 - One error per field or list element. `RequiredIf` / `RequiredWithout` report one error per dependency, on the first dependent field, so a path can appear twice.
 - `maxErrors <= 0` means `DefaultMaxErrors` (100). `Truncated` is true when there were more.
 - Manipulators and `UniqueFrom` are skipped once a value fails validation. `ListRules.Unique` is skipped only for a list that has an invalid element.
 - `err.Error()` is the first message, the same text `RunValidate` returns.
 - `ErrNoRules`, `ErrInvalidJsonFormat`, Bind errors and extension hook errors are not wrapped in `ValidationErrors`.
+
+### Error Codes
+
+`fe.Code` names the kind of error; use it to translate or handle errors instead of matching the message. `CodeOf(err) ErrorCode` does the same for an error from `RunValidate`, `ValidateJSON` or `ValidateValue` and returns `""` when there is no code. Custom messages do not change the code. Go constants: `CodeRequired`, `CodeTooLong`, etc. New versions can add codes, so keep a default text.
+
+| Code | Meaning |
+|---|---|
+| `required` | the value is missing or null |
+| `required_if`, `required_without` | needed because another field is filled / empty |
+| `unknown_field` | not in the rules (strict mode) |
+| `invalid_type` | wrong type, also for enum and regex rules |
+| `invalid_email`, `invalid_uuid`, `invalid_ip`, `invalid_ip_network`, `invalid_date`, `invalid_file` | wrong format |
+| `pattern_mismatch` | the regex does not match |
+| `not_in_enum` | not one of the allowed values |
+| `too_short`, `too_long` | text length |
+| `too_small`, `too_large` | number |
+| `too_few_items`, `too_many_items` | item count of a list |
+| `too_early`, `too_late` | date or time |
+| `duplicate_items` | repeated value in a list (`ListRules.Unique`) |
+| `not_unique` | same value as another field (`UniqueFrom`) |
+| `custom` | the error comes from your own function, such as a manipulator |
+| `invalid_rule` | a mistake in the rules, not in the data |
 
 ---
 
@@ -667,7 +689,7 @@ rules := map_validator.BuildRoles().
 
 ### v0.0.53 (current)
 
-- Added `RunValidateAll` and `ValidateJSONAll[T]`, which return all validation errors with field paths.
+- Added `RunValidateAll` and `ValidateJSONAll[T]`, which return all validation errors with field paths, and error codes (`FieldError.Code`, `CodeOf(err)`).
 
 ### v0.0.52
 

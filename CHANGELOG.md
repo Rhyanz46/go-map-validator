@@ -14,6 +14,8 @@ and this project adheres to incremental patch versioning (`v0.0.x`).
   - Manipulators and `UniqueFrom` are skipped once a value fails validation. `ListRules.Unique` is skipped only for a list that has an invalid element.
   - `Error()` returns the first message, and `errors.Is` / `errors.As` look at every collected error.
 
+- Error codes. `FieldError.Code` names the kind of error, such as `required` or `too_long`, so an app can translate errors without matching the message text. `CodeOf(err)` returns the code of an error from `RunValidate`, `ValidateJSON` or `ValidateValue`. Custom messages do not change the code. The codes are listed in the README and stay the same in later versions.
+
 `RunValidate` and `ValidateJSON` still stop at the first error, with the same messages.
 
 ## [v0.0.52] - 2026-12-28

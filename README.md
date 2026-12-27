@@ -82,7 +82,7 @@ _ = result.Bind(&dto2)
 - Extensions lifecycle hooks.
 - **Short constructors** (`Str()`, `Int()`, `Email()`, `UUID()`, `IPv4()`, `StrEnum()`, …) and chain helpers (`.WithMax()`, `.Nullable()`, `.Between()`, `.Regex()`, …) for concise rule definitions.
 - **`ValidateJSON[T]`** — generic one-liner that collapses the Load → Validate → Bind pipeline for HTTP handlers.
-- **All errors at once** — `ValidateJSONAll[T]` and `RunValidateAll` return every error with its field path. See [All Errors at Once](#all-errors-at-once).
+- **All errors at once** — `ValidateJSONAll[T]` and `RunValidateAll` return every error with its field path and a stable code. See [All Errors at Once](#all-errors-at-once).
 - **`List(elem)` and `Any()`** — primitive list helper and passthrough escape hatch for fields that should survive whitelist binding.
 - **Safe for shared & concurrent use** — rules no longer hold per-call state, so a single `rules` value can be declared as a package-level var and reused across handlers and goroutines.
 - **Multipart files survive `Bind()`** — `FileRequest` fields keep the open file handle and metadata.
@@ -243,6 +243,38 @@ if errors.As(err, &ve) {
 - **The limit** is the last argument; zero or less means `DefaultMaxErrors` (100). `ve.Truncated` is true when there were more errors.
 - **Manipulators and `UniqueFrom` are skipped** once a value fails validation, so fixing those errors can bring up new ones. `ListRules.Unique` is skipped only for a list that has an invalid element.
 - **`err.Error()`** is the message of the first error, the same text `RunValidate` returns. `errors.Is` and `errors.As` look at every collected error.
+
+### Error Codes
+
+Messages are for people and their text can change. To translate an error or handle it in code, use `fe.Code`:
+
+```go
+texts := map[map_validator.ErrorCode]string{
+    map_validator.CodeRequired: "Wajib diisi",
+    map_validator.CodeTooLong:  "Terlalu panjang",
+}
+out[fe.Path] = texts[fe.Code]
+```
+
+`map_validator.CodeOf(err)` returns the code of an error from `RunValidate`, `ValidateJSON` or `ValidateValue`. It returns `""` for errors that have no code, such as `ErrNoRules`. A custom message does not change the code. Released codes keep their meaning, but new versions can add codes, so keep a default text.
+
+| Code | Meaning |
+|---|---|
+| `required` | the value is missing or null |
+| `required_if`, `required_without` | needed because another field is filled / empty |
+| `unknown_field` | not in the rules (strict mode) |
+| `invalid_type` | wrong type, also for enum and regex rules |
+| `invalid_email`, `invalid_uuid`, `invalid_ip`, `invalid_ip_network`, `invalid_date`, `invalid_file` | wrong format |
+| `pattern_mismatch` | the regex does not match |
+| `not_in_enum` | not one of the allowed values |
+| `too_short`, `too_long` | text length |
+| `too_small`, `too_large` | number |
+| `too_few_items`, `too_many_items` | item count of a list |
+| `too_early`, `too_late` | date or time |
+| `duplicate_items` | repeated value in a list (`ListRules.Unique`) |
+| `not_unique` | same value as another field (`UniqueFrom`) |
+| `custom` | the error comes from your own function, such as a manipulator |
+| `invalid_rule` | a mistake in the rules, not in the data |
 
 ## Nested Objects
 

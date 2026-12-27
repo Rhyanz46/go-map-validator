@@ -17,6 +17,8 @@ type FieldError struct {
 	// A key that is empty or contains a dot, bracket, quote, backslash, space or
 	// control character is quoted: `["x.y"]`.
 	Path string
+	// Code names the kind of error, e.g. CodeTooLong.
+	Code ErrorCode
 	Err  error
 }
 
@@ -83,7 +85,11 @@ func (c *errorCollector) add(path *pathNode, err error) error {
 		c.result.Truncated = true
 		return errLimitReached
 	}
-	c.result.Errors = append(c.result.Errors, &FieldError{Path: path.String(), Err: err})
+	code := CodeOf(err)
+	if code == "" {
+		code = CodeCustom
+	}
+	c.result.Errors = append(c.result.Errors, &FieldError{Path: path.String(), Code: code, Err: err})
 	return nil
 }
 

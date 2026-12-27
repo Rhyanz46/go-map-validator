@@ -34,10 +34,10 @@ func ExampleValidateJSONAll() {
 	var ve *map_validator.ValidationErrors
 	if errors.As(err, &ve) {
 		for _, fe := range ve.Errors {
-			fmt.Printf("%s: %s\n", fe.Path, fe.Error())
+			fmt.Printf("%s: %s: %s\n", fe.Path, fe.Code, fe.Error())
 		}
 	}
 	// Output:
-	// email: the field 'email' is not valid email
-	// items[1].name: the field 'name' should be 'string'
+	// email: invalid_email: the field 'email' is not valid email
+	// items[1].name: invalid_type: the field 'name' should be 'string'
 }
