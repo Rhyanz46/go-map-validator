@@ -261,9 +261,9 @@ event, err := map_validator.ValidateJSON[Event](r, rules)
 
 ### RequiredIf / RequiredWithout
 
-- `RequiredIf: []string{"x"}` — field required when `x` is present (non-null).
-- `RequiredWithout: []string{"x"}` — field required when `x` is absent (null).
-- If several fields name the same `x`, filling one of them satisfies the check for all of them.
+- `RequiredIf: []string{"x"}` — field required when `x` is present (non-null). If several fields name `x`, every one of them must be filled; the error lists the missing ones.
+- `RequiredWithout: []string{"x"}` — field required when `x` is absent (null). If several fields name `x`, one filled field is enough for the group.
+- A field with a `Default` counts as filled. A `Default` on `x` itself does not make `x` present.
 - Evaluated after all fields in the same scope resolve.
 
 ### Strict mode

@@ -302,16 +302,17 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 			if depValue, ok := data[dep]; !ok || depValue == nil {
 				continue
 			}
-			dependenciesField := state.requiredIf[dep]
-			var required bool
-			for _, XField := range dependenciesField {
-				if !isDataInList(XField, state.nullFields) {
-					required = true
+			// Every field that names the dependency must be filled. Fields are
+			// collected in sorted key order, so the message is stable.
+			var missing []string
+			for _, XField := range state.requiredIf[dep] {
+				if isDataInList(XField, state.nullFields) && !isDataInList(XField, missing) {
+					missing = append(missing, XField)
 				}
 			}
-			if !required {
-				err = withCode(CodeRequiredIf, fmt.Errorf("if field '%s' is filled you need to put value in %v field also", dep, dependenciesField))
-				if err = state.fail(state.at(dependenciesField[0]), err); err != nil {
+			if len(missing) > 0 {
+				err = withCode(CodeRequiredIf, fmt.Errorf("if field '%s' is filled you need to put value in %v field also", dep, missing))
+				if err = state.fail(state.at(missing[0]), err); err != nil {
 					return nil, err
 				}
 			}
