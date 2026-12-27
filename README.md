@@ -9,6 +9,11 @@ Simple, declarative validation for Go maps and HTTP payloads with nested and lis
 
 Examples: see the test suite: https://github.com/Rhyanz46/go-map-validator/tree/main/test
 
+## What's new in v0.0.55
+
+- **Your own rules**: `Str().Check(func(v interface{}) error { ... })`. See [Custom Checks](#custom-checks).
+- **File limits**: `File().WithMaxFileSize(5<<20).WithFileTypes("image/png", "image/jpeg")`. See [File Limits](#file-limits).
+
 ## What's new in v0.0.54
 
 **Breaking: v0.0.54 rejects some input that v0.0.53 accepts, and default limit messages have new wording.** Check these points before upgrading. [CHANGELOG.md](CHANGELOG.md) has a migration guide.
@@ -80,6 +85,8 @@ _ = result.Bind(&dto2)
 - Validate map by keys and HTTP JSON/multipart (file upload supported).
 - Types via `reflect.Kind` with nullable fields (`Null`) and default (`IfNull`).
 - `Enum`, `RegexString`, `Email`, `UUID`/`UUIDToString`.
+- Your own rules with `.Check(func)`. See [Custom Checks](#custom-checks).
+- Size and type limits for uploaded files. See [File Limits](#file-limits).
 - Dates: `Date()`, `DateTime()`, `UnixTime()` bind to `time.Time`. See [Dates and Times](#dates-and-times).
 - IPv4 validators: `IPV4`, `IPV4Network` (.0 network), `IPv4OptionalPrefix` (CIDR optional).
 - `Min`/`Max` — string length, numeric value, or item count for slices/lists (including `ListObject` and chained format rules).
@@ -283,8 +290,69 @@ out[fe.Path] = texts[fe.Code]
 | `too_early`, `too_late` | date or time |
 | `duplicate_items` | repeated value in a list (`ListRules.Unique`) |
 | `not_unique` | same value as another field (`UniqueFrom`) |
-| `custom` | the error comes from your own function, such as a manipulator; only in `FieldError.Code` |
+| `custom` | the error comes from your own function: a `Check`, or a manipulator (then only in `FieldError.Code`) |
+| `file_too_large`, `file_type_not_allowed` | uploaded file (`WithMaxFileSize`, `WithFileTypes`) |
 | `invalid_rule` | a mistake in the rules, not in the data, such as an invalid `Default` |
+
+## Custom Checks
+
+Add a rule of your own with `.Check`. It runs after the other rules of the field pass, and its error is returned as is, with code `custom`:
+
+```go
+func evenDigits(v interface{}) error {
+    if len(v.(string))%2 != 0 {
+        return errors.New("must have an even number of digits")
+    }
+    return nil
+}
+
+period := map_validator.BuildRoles().
+    SetRule("start", map_validator.Date()).
+    SetRule("end", map_validator.Date()).
+    Done()
+
+rules := map_validator.BuildRoles().
+    SetRule("code", map_validator.Str().Regex(`^[0-9]+$`).WithMax(20).Check(evenDigits)).
+    SetRule("codes", map_validator.List(map_validator.Str().Check(evenDigits)).WithMax(10)). // each element
+    SetRule("period", map_validator.NestedObject(period).Check(func(v interface{}) error {   // compare fields
+        p := v.(map[string]interface{})
+        if p["end"].(time.Time).Before(p["start"].(time.Time)) {
+            return errors.New("the period ends before it starts")
+        }
+        return nil
+    })).
+    Done()
+```
+
+- The value has the Go type of the rule, whether it came from JSON, a form or a map: `string`, `int` for `Int()` and `IntEnum()`, `int64` for `Int64()`, `float64`, `bool`, `uuid.UUID`, `time.Time` for dates, `FileRequest`, `map[string]interface{}` for objects, `[]interface{}` for lists. `Any()` passes the value unchanged.
+- A missing or null value is not checked. Inside an object or a list, an optional value can be `nil`, so test for it before a type assertion.
+- `List(elem.Check(f))` checks each element. `List(elem).Check(f)` checks the whole list.
+- A check on an object or a list runs only when everything inside is valid, and sees declared keys only.
+- Several checks run in order until one fails. They all run before manipulators and cannot change the result.
+- Rules are shared, so a check must be safe for concurrent use. Keep it to the value itself; database lookups belong in the service layer.
+
+## File Limits
+
+```go
+rules := map_validator.BuildRoles().
+    SetRule("avatar", map_validator.File().
+        WithMaxFileSize(5<<20). // 5 MB
+        WithFileTypes("image/png", "image/jpeg")).
+    Done()
+
+func upload(w http.ResponseWriter, r *http.Request) {
+    r.Body = http.MaxBytesReader(w, r.Body, 10<<20) // limits the whole request
+    op, err := map_validator.NewValidateBuilder().SetRules(rules).LoadFormHttp(r)
+    // ...
+}
+```
+
+- The size and the type come from the content. The file name and the `Content-Type` sent by the client are ignored.
+- `WithFileTypes` accepts the types that [`http.DetectContentType`](https://pkg.go.dev/net/http#DetectContentType) can detect, and groups such as `image/*`. A type it cannot detect, such as `image/svg+xml` or the Word type, is an `invalid_rule` error. It sees a `.docx` as `application/zip`, an SVG as `text/xml` or `text/plain`, and a HEIC photo as `application/octet-stream`.
+- Only the first 512 bytes are inspected, so the type does not prove that the file is valid or safe.
+- The file has already been received when these rules run. Use `http.MaxBytesReader` as above to stop large requests early.
+- Only the first file of a key is loaded. `WithMin` and `WithMax` do not limit files.
+- Custom messages: `OnMax` for the size (in bytes) and `OnEnumValueNotMatch` for the type (`${actual_value}` is the detected type, `${enum_values}` the allowed ones).
 
 ## Nested Objects
 
@@ -588,7 +656,7 @@ rules := map_validator.BuildRoles().
     SetRule("name", map_validator.Str().WithMax(100)).
     SetRule("csrf_token", map_validator.Any().Nullable()).                    // hidden field
     SetRule("action", map_validator.StrEnum("save", "publish").Nullable()).   // <button name="action" value="save">
-    SetRule("avatar", map_validator.Rules{File: true, Null: true}).           // optional file input
+    SetRule("avatar", map_validator.File().Nullable()).                       // optional file input
     SetSetting(map_validator.Setting{Strict: true}).
     Done()
 // any other body key → "'is_admin' is not allowed key"
@@ -609,7 +677,7 @@ Strict mode only sees what `net/http` parses: it does not notice undeclared keys
 
 - URL params extraction helpers.
 - Base64 validation.
-- Multipart file size limits and image resolution checks.
+- Image resolution checks.
 - OpenAPI spec generator extension.
 - Multi-validator per field (e.g., IPv4 + UUID combined).
 

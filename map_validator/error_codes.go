@@ -11,31 +11,33 @@ import (
 type ErrorCode string
 
 const (
-	CodeRequired         ErrorCode = "required"
-	CodeRequiredIf       ErrorCode = "required_if"      // needed because another field is filled
-	CodeRequiredWithout  ErrorCode = "required_without" // needed because another field is empty
-	CodeUnknownField     ErrorCode = "unknown_field"    // strict mode only
-	CodeInvalidType      ErrorCode = "invalid_type"
-	CodeInvalidEmail     ErrorCode = "invalid_email"
-	CodeInvalidUUID      ErrorCode = "invalid_uuid"
-	CodeInvalidIP        ErrorCode = "invalid_ip"
-	CodeInvalidIPNetwork ErrorCode = "invalid_ip_network"
-	CodeInvalidDate      ErrorCode = "invalid_date"
-	CodeInvalidFile      ErrorCode = "invalid_file"
-	CodePatternMismatch  ErrorCode = "pattern_mismatch" // the regex does not match
-	CodeNotInEnum        ErrorCode = "not_in_enum"
-	CodeTooShort         ErrorCode = "too_short" // text length
-	CodeTooLong          ErrorCode = "too_long"
-	CodeTooSmall         ErrorCode = "too_small" // number
-	CodeTooLarge         ErrorCode = "too_large"
-	CodeTooFewItems      ErrorCode = "too_few_items"
-	CodeTooManyItems     ErrorCode = "too_many_items"
-	CodeTooEarly         ErrorCode = "too_early" // date or time
-	CodeTooLate          ErrorCode = "too_late"
-	CodeDuplicateItems   ErrorCode = "duplicate_items" // ListRules.Unique
-	CodeNotUnique        ErrorCode = "not_unique"      // UniqueFrom: same value as another field
-	CodeCustom           ErrorCode = "custom"          // from your own function, e.g. a manipulator; only in FieldError
-	CodeInvalidRule      ErrorCode = "invalid_rule"    // a mistake in the rules, not in the data, e.g. an invalid Default
+	CodeRequired           ErrorCode = "required"
+	CodeRequiredIf         ErrorCode = "required_if"      // needed because another field is filled
+	CodeRequiredWithout    ErrorCode = "required_without" // needed because another field is empty
+	CodeUnknownField       ErrorCode = "unknown_field"    // strict mode only
+	CodeInvalidType        ErrorCode = "invalid_type"
+	CodeInvalidEmail       ErrorCode = "invalid_email"
+	CodeInvalidUUID        ErrorCode = "invalid_uuid"
+	CodeInvalidIP          ErrorCode = "invalid_ip"
+	CodeInvalidIPNetwork   ErrorCode = "invalid_ip_network"
+	CodeInvalidDate        ErrorCode = "invalid_date"
+	CodeInvalidFile        ErrorCode = "invalid_file"
+	CodeFileTooLarge       ErrorCode = "file_too_large"
+	CodeFileTypeNotAllowed ErrorCode = "file_type_not_allowed"
+	CodePatternMismatch    ErrorCode = "pattern_mismatch" // the regex does not match
+	CodeNotInEnum          ErrorCode = "not_in_enum"
+	CodeTooShort           ErrorCode = "too_short" // text length
+	CodeTooLong            ErrorCode = "too_long"
+	CodeTooSmall           ErrorCode = "too_small" // number
+	CodeTooLarge           ErrorCode = "too_large"
+	CodeTooFewItems        ErrorCode = "too_few_items"
+	CodeTooManyItems       ErrorCode = "too_many_items"
+	CodeTooEarly           ErrorCode = "too_early" // date or time
+	CodeTooLate            ErrorCode = "too_late"
+	CodeDuplicateItems     ErrorCode = "duplicate_items" // ListRules.Unique
+	CodeNotUnique          ErrorCode = "not_unique"      // UniqueFrom: same value as another field
+	CodeCustom             ErrorCode = "custom"          // from your own function: a Check, or a manipulator (then only in FieldError)
+	CodeInvalidRule        ErrorCode = "invalid_rule"    // a mistake in the rules, not in the data, e.g. an invalid Default
 )
 
 // CodeOf returns the code of a validation error, also one from RunValidate,

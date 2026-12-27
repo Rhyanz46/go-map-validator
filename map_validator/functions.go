@@ -319,6 +319,8 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 		}
 	}
 
+	fieldErrCount := state.errorCount()
+
 	// nested object — a rule that also carries List belongs to the
 	// list-item branch below, where Object supplies the item rules
 	if rule.Object != nil && rule.List == nil && res != nil {
@@ -363,6 +365,7 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 			if m, ok := xRes.(map[string]interface{}); ok {
 				// Validate as object with the provided child rules
 				itemState := state.scope(path.item(index))
+				itemErrCount := state.errorCount()
 				if innerWrapper.getSetting().Strict {
 					if err := checkStrictKeys(innerWrapper, m, itemState); err != nil {
 						return nil, err
@@ -374,6 +377,15 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 					_, err = validateRecursive(tmpChain, innerWrapper, itemState, keyX, m, itemRules[keyX], fromJSONEncoder)
 					if err != nil {
 						return nil, err
+					}
+				}
+				if state.errorCount() == itemErrCount {
+					// checks of List(NestedObject(...).Check(...))
+					item := Rules{Object: innerWrapper}
+					if err = runChecks(tmpChain.GetResult().ToMap(), item, rule.itemChecks, key); err != nil {
+						if err = state.fail(path.item(index), err); err != nil {
+							return nil, err
+						}
 					}
 				}
 				// The item chain is detached from the root chain, so run its
@@ -403,6 +415,7 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 				tmpRule.Object = nil
 				tmpRule.ListObject = nil
 				tmpRule.List = nil
+				tmpRule.Checks = nil
 				if !rule.Any {
 					// Null and the conditional rules are about the list itself
 					tmpRule.Null = false
@@ -432,6 +445,20 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 			cChain.SetValue(nil)
 		} else {
 			cChain.SetValue(manipulated)
+		}
+	}
+
+	// Checks of a rule with fields wait until the fields are valid
+	if len(rule.Checks) > 0 && rule.hasFields() && res != nil && state.errorCount() == fieldErrCount {
+		node := cChain.(*chainState)
+		if err = runChecks(node.recursiveToMap()[node.key], rule, rule.Checks, key); err != nil {
+			if data[key] == nil {
+				err = asRuleError(err) // the value is the Default
+			}
+			if err = state.fail(path, err); err != nil {
+				return nil, err
+			}
+			cChain.SetValue(nil)
 		}
 	}
 
@@ -591,12 +618,20 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 	if err := checkRegexRule(validator, field); err != nil {
 		return nil, err
 	}
+	if err := checkFileRule(validator, field); err != nil {
+		return nil, err
+	}
 
 	// Any() short-circuit: skip all type/format/range checks. The field is
 	// already known to be present (null check above passed), so we return
 	// the value verbatim for downstream Bind. List(Any()) is not short-circuited:
 	// its elements are free, but the container itself must still be a list.
 	if validator.Any && validator.List == nil {
+		if !validator.hasFields() {
+			if err := runChecks(data, validator, validator.Checks, field); err != nil {
+				return nil, err
+			}
+		}
 		return data, nil
 	}
 
@@ -691,8 +726,22 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		// List(Any()): only the container is constrained; elements (including
 		// nulls) stay unchecked and the value is preserved verbatim.
 		if validator.Any {
-			if err := validateListContainer(sliceDataX, validator, field, true); err != nil {
+			allValid := true
+			for index, it := range sliceDataX {
+				if err := runChecks(it, Rules{Any: true}, validator.itemChecks, field); err != nil {
+					allValid = false
+					if err = onItemError(index, err); err != nil {
+						return nil, err
+					}
+				}
+			}
+			if err := validateListContainer(sliceDataX, validator, field, allValid); err != nil {
 				return nil, err
+			}
+			if allValid && !validator.hasFields() {
+				if err := runChecks(sliceDataX, validator, validator.Checks, field); err != nil {
+					return nil, err
+				}
 			}
 			return data, nil
 		}
@@ -733,21 +782,26 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		if err := validateListContainer(sliceDataX, validator, field, allValid); err != nil {
 			return nil, err
 		}
+		if allValid {
+			rule := validator
+			rule.Type = originalElementKind
+			if err := runChecks(sliceDataX, rule, validator.Checks, field); err != nil {
+				return nil, err
+			}
+		}
 		return sliceDataX, nil
 	}
 
 	if validator.File {
 		// JSON cannot carry a file, so plain JSON here is unvalidated input
 		if (dataFrom == fromHttpJson || dataFrom == fromJSONEncoder) && isPlainJSONValue(data) {
-			if validator.CustomMsg.OnTypeNotMatch != nil {
-				expectedType := reflect.TypeOf(FileRequest{}).Kind()
-				return nil, buildMessage(CodeInvalidFile, *validator.CustomMsg.OnTypeNotMatch, MessageMeta{
-					Field:        &field,
-					ExpectedType: &expectedType,
-					ActualType:   &dataType,
-				})
-			}
-			return nil, buildErrorMessage(CodeInvalidFile, field, "is not valid file")
+			return nil, invalidFileError(data, validator, field)
+		}
+		if err := validateFile(data, validator, field); err != nil {
+			return nil, err
+		}
+		if err := runChecks(data, validator, validator.Checks, field); err != nil {
+			return nil, err
 		}
 		//this will return FileRequest
 		return data, nil
@@ -877,6 +931,8 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		// every source needs this: a Default can hold time.Time values
 		if validator.Object != nil {
 			restoreTimes(res, data, validator.Object)
+		} else if err := runChecks(res, validator, validator.Checks, field); err != nil {
+			return nil, err
 		}
 		return res, nil
 	}
@@ -994,6 +1050,9 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		}
 	}
 
+	if err := runChecks(result, validator, validator.Checks, field); err != nil {
+		return nil, err
+	}
 	return result, nil
 }
 
@@ -1012,6 +1071,8 @@ func validateListElement(it interface{}, validator Rules, elementKind reflect.Ki
 	tmpRule.List = nil
 	tmpRule.ListObject = nil
 	tmpRule.Object = nil
+	// Checks on this rule are about the list itself
+	tmpRule.Checks, tmpRule.itemChecks = validator.itemChecks, nil
 	// Null on this rule is about the list itself
 	tmpRule.Null = nullable
 	// restore element type for per-item validation
@@ -1418,6 +1479,13 @@ func sortedKeys(m map[string]Rules) []string {
 	return keys
 }
 
+// sortedDataKeys returns the keys of a payload in a fixed order.
+func sortedDataKeys(data map[string]interface{}) []string {
+	keys := getAllKeys(data)
+	sort.Strings(keys)
+	return keys
+}
+
 // checkStrictKeys rejects payload keys that have no matching rule at this
 // object level.
 func checkStrictKeys(wrapper RulesWrapper, data map[string]interface{}, state *wrapperRunState) error {
@@ -1425,9 +1493,7 @@ func checkStrictKeys(wrapper RulesWrapper, data map[string]interface{}, state *w
 	for k := range wrapper.getRules() {
 		allowed = append(allowed, k)
 	}
-	keys := getAllKeys(data)
-	sort.Strings(keys)
-	for _, k := range keys {
+	for _, k := range sortedDataKeys(data) {
 		if !isDataInList(k, allowed) {
 			err := withCode(CodeUnknownField, fmt.Errorf("'%s' is not allowed key", k))
 			if err = state.fail(state.at(k), err); err != nil {
