@@ -679,3 +679,29 @@ func ExampleDate() {
 	fmt.Println(event.Day, event.At.Unix(), event.End, event.Holidays[0].Month())
 	// Output: 2026-01-02 00:00:00 +0000 UTC 1767312000 2026-01-02 10:00:00 +0000 UTC December
 }
+
+// JSON drops the seconds of a zone offset, so a nested pointer must not be read
+// from its JSON text. It is rejected, as it is at the top level.
+func TestTimePointerInGoMapIsRejected(t *testing.T) {
+	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.FixedZone("odd", 7*3600+12))
+	rule := mv.DateTime().WithMinTime(at.Add(5 * time.Second))
+	for name, c := range map[string]struct {
+		rule  mv.Rules
+		value interface{}
+	}{
+		"top level": {rule, &at},
+		"nested":    {mv.NestedObject(mv.BuildRoles().SetRule("at", rule)), map[string]interface{}{"at": &at}},
+		"nested list": {mv.NestedObject(mv.BuildRoles().SetRule("at", mv.List(rule))),
+			map[string]interface{}{"at": []interface{}{&at}}},
+	} {
+		op, err := mv.NewValidateBuilder().
+			SetRules(mv.BuildRoles().SetRule("v", c.rule)).
+			Load(map[string]interface{}{"v": c.value})
+		if err != nil {
+			t.Fatalf("%s: load: %v", name, err)
+		}
+		if _, err = op.RunValidate(); err == nil {
+			t.Errorf("%s: a *time.Time was accepted", name)
+		}
+	}
+}

@@ -178,11 +178,11 @@ event, err := map_validator.ValidateJSON[Event](r, rules)
 ```
 
 - Bind to `time.Time`, or to `*time.Time` for nullable fields. A `string` field receives RFC3339 text, and an integer field fails to bind. `GetData()` and manipulators also get a `time.Time`.
-- `WithMinTime(t)` and `WithMaxTime(t)` are inclusive. In a `List` they apply to each element. With `Date()` only the calendar day of `t` counts.
+- `WithMinTime(t)` and `WithMaxTime(t)` are inclusive. In a `List` they apply to each element. With `Date()` only the calendar day of `t` counts. With `UnixTime()` a limit keeps its fraction of a second but the value does not, so truncate a minimum to a whole second.
 - A limit is fixed when the rule is built. Do not use `time.Now()` in package-level rules; build the rule per request instead.
 - `WithMin`, `WithMax` and `Between` on a date rule return an error. After `List(...)` they limit the item count.
 - To accept several formats, set the flags together: `Rules{Date: true, UnixTime: true}`.
-- With `Load`, a value can also be a `time.Time`: `Date()` keeps its own calendar day and `UnixTime()` drops the fraction of a second. This works in nested maps, but not in a Go struct used as a nested object: its times become RFC3339 text, which `Date()` and `UnixTime()` reject.
+- With `Load`, a value can also be a `time.Time`: `Date()` keeps its own calendar day and `UnixTime()` drops the fraction of a second. This works in nested maps, but not in a Go struct used as a nested object: its times become RFC3339 text, which `Date()` and `UnixTime()` reject. That text also drops the seconds of a zone offset such as `+07:07:12`, so pass a map with `time.Time` values instead. A `*time.Time` is rejected.
 - Years outside 0-9999 (in UTC) are rejected.
 - `UnixTime()` rejects fractions, except those too small for a float64 (for current times, about 0.1 microseconds or less): JSON decoding rounds them away first.
 - Custom messages: `OnTypeNotMatch` for a wrong format, `OnMin` and `OnMax` for time limits. All three have `${actual_value}`; `OnMin` has `${expected_min_time}` and `OnMax` has `${expected_max_time}`. Item count and `OnUnique` messages do not have these variables.
@@ -635,11 +635,11 @@ rules := map_validator.BuildRoles().
 
 ## Changelog Highlights
 
-### Unreleased
+### v0.0.52 (current)
 
-- Added `Date()`, `DateTime()`, `UnixTime()`, `.WithMinTime(t)`, `.WithMaxTime(t)`. Additive only.
+- Added `Date()`, `DateTime()`, `UnixTime()`, `.WithMinTime(t)`, `.WithMaxTime(t)`. Only unkeyed struct literals of `Rules` or `MessageMeta` stop compiling.
 
-### v0.0.50 (current)
+### v0.0.50
 
 Breaking: rejects some input that v0.0.49 accepts. No exported API changes.
 

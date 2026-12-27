@@ -276,8 +276,18 @@ func restoreTimeValue(converted, original interface{}, rule Rules) interface{} {
 		}
 		return converted
 	}
-	if t, ok := original.(time.Time); ok && rule.isTimeRule() {
+	if !rule.isTimeRule() {
+		return converted
+	}
+	switch t := original.(type) {
+	case time.Time:
 		return t
+	case *time.Time:
+		// rejected later, as at the top level: its JSON text can be off by the
+		// seconds of the zone offset
+		if t != nil {
+			return t
+		}
 	}
 	return converted
 }

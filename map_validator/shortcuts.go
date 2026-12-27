@@ -121,8 +121,9 @@ func (r Rules) Between(min, max int64) Rules {
 }
 
 // WithMinTime sets the earliest time allowed, t included. With Date only the
-// calendar day of t counts. The limit is fixed when the rule is built, so
-// build the rule per request when you pass time.Now().
+// calendar day of t counts. With UnixTime truncate t to a whole second: values
+// lose their fraction, the limit does not. The limit is fixed when the rule is
+// built, so build the rule per request when you pass time.Now().
 func (r Rules) WithMinTime(t time.Time) Rules { r.MinTime = &t; return r }
 
 // WithMaxTime sets the latest time allowed, t included. See WithMinTime.
