@@ -283,3 +283,23 @@ func TestV0055_CheckObjectDefault(t *testing.T) {
 		t.Fatalf("got %v (%s)", first, mv.CodeOf(first))
 	}
 }
+
+func TestV0055_CheckOnDefaults(t *testing.T) {
+	user := mv.BuildRoles().SetRule("name", mv.Str()).Done()
+	refuse := func(interface{}) error { return errors.New("refused") }
+	for label, tc := range map[string]struct {
+		rule mv.Rules
+		data obj
+	}{
+		"item":   {mv.List(mv.Int().Default(1).Check(refuse)), obj{"f": arr{nil}}},
+		"list":   {mv.List(mv.Int()).Default([]int{1}).Check(refuse), obj{}},
+		"object": {mv.NestedObject(user).Default(obj{"name": "a"}).Check(refuse), obj{}},
+	} {
+		t.Run(label, func(t *testing.T) {
+			first, all := runBoth(t, one(tc.rule), tc.data, 0)
+			if mv.CodeOf(first) != mv.CodeInvalidRule || first.Error() != "refused" || len(collected(t, all).Errors) != 1 {
+				t.Fatalf("got %v, %v", first, all)
+			}
+		})
+	}
+}

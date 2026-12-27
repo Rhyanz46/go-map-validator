@@ -22,11 +22,20 @@ Existing rules behave as before. Only unkeyed struct literals of `Rules` stop co
 ### Changed
 
 - **`RequiredIf` is checked for each field.** When several fields shared one dependency, filling any one of them satisfied all of them. Now each of them must be filled when the dependency is present and not null. The error lists only the missing fields, sorted and without duplicates. `RequiredWithout` is unchanged: one filled field is enough for the group.
-- **A nullable list no longer allows null items.** `List(Int().WithMin(5)).Nullable()` accepted `[null]`, which bound to `[0]`. The same happened with `Default(...)`, `RequiredIf` and `RequiredWithout` on the list, and with `ListOfObject`. `null` items now fail with code `required`. `List(Any())` still accepts them.
+- **A nullable list no longer allows null items.** `List(Int().WithMin(5)).Nullable()` accepted `[null]`, which bound to `[0]`. The same happened with `RequiredIf` and `RequiredWithout` on the list, and with `ListOfObject`. `null` items now fail with code `required`, also in a list with a `Default(...)`, where the code was `invalid_rule`. `List(Any())` still accepts them.
 - **`Regex` needs a text rule.** A regex replaced the type check, so `Int().Regex("^[a-z]+$")` accepted `"abc"` and rejected numbers. A regex on any type but `Str()` now returns an `invalid_rule` error. Rules with only `RegexString` work as before.
 - **`ValidateValue` checks inside objects.** With `NestedObject` and `ListOfObject` it only checked that the value was an object or a list. It now applies the inner rules, strict mode and manipulators, and returns only the declared keys, like `RunValidate`.
 - **Limit messages are readable.** `should be or lower than 3` is now `should have at most 3 characters`, `should have at most 3 items` or `should be at most 3`; the minimum uses `at least`.
 - **Float rules name their type.** A wrong value for `Float64()` in JSON or a form said `should be 'int'` (`should be integer` in a list); it now says `float64`. `${expected_type}` changes in the same way.
+
+- **`List(elem.Default(v))` sets the default of the elements.** `null` items become `v`. For every type except dates they stayed `null`. A missing list is now `null` instead of an `invalid_rule` error. If `v` is a list itself, it is still the default of the whole list.
+- **An empty list of objects stays `[]`.** `RunValidate` returned a nil slice for it, which became `null` in JSON.
+
+### Fixed
+
+- `List(elem.Nullable())` with a `Default(...)` on the list rejected `null` items with `invalid_rule`.
+- A `Default(...)` of `NestedObject` or `ListOfObject` that breaks the inner rules returns `invalid_rule`, not a data error such as `too_short`.
+- `ListOfObject` and `List(NestedObject(...))` accept typed Go items such as structs and `map[string]string`, like `NestedObject`. An item that is not an object is reported as `is not valid object` instead of `should be 'invalid'`.
 
 ### Added
 

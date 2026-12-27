@@ -149,6 +149,9 @@ func isPlainKey(key string) bool {
 
 // fail reports a validation error at path. A non-nil result ends the run.
 func (s *wrapperRunState) fail(path *pathNode, err error) error {
+	if s != nil && s.inDefault {
+		err = asRuleError(err)
+	}
 	if s == nil || s.errs == nil {
 		return err
 	}
@@ -183,7 +186,7 @@ func (s *wrapperRunState) errorCount() int {
 func (s *wrapperRunState) scope(path *pathNode) *wrapperRunState {
 	inner := newWrapperRunState()
 	if s != nil {
-		inner.errs, inner.path = s.errs, path
+		inner.errs, inner.path, inner.inDefault = s.errs, path, s.inDefault
 	}
 	return inner
 }

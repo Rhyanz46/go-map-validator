@@ -111,6 +111,9 @@ type ListRules struct {
 	// NullableItems lets elements of a primitive list be null. Rules.Null is
 	// about the list itself. List(Int().Nullable()) sets both.
 	NullableItems bool
+
+	// itemDefault replaces null items. Set by List(elem.Default(v)).
+	itemDefault interface{}
 }
 
 type Rules struct {
