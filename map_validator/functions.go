@@ -404,6 +404,10 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 				tmpRule.List = nil
 				tmpPayload := map[string]interface{}{key: xRes}
 				if _, err := validate(key, tmpPayload, tmpRule, fromJSONEncoder); err != nil {
+					if tmpRule.Type == reflect.Invalid && CodeOf(err) == CodeInvalidRule {
+						// the rule expects an object, so the item is what is wrong
+						err = withCode(CodeInvalidType, err)
+					}
 					if err = state.fail(path.item(index), err); err != nil {
 						return nil, err
 					}
@@ -505,7 +509,10 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 				// The default is set by the developer, not sent as JSON
 				dataFrom = fromMapString
 			}
-			return validateValueInternal(validator.IfNull, validator, dataFrom, field, onItemError)
+			res, err := validateValueInternal(validator.IfNull, validator, dataFrom, field, func(index int, itemErr error) error {
+				return onItemError(index, asRuleError(itemErr))
+			})
+			return res, asRuleError(err)
 		}
 		return nil, nil
 	}
@@ -577,14 +584,18 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		if coercesNumbers(dataFrom) && isIntegerFamily(validator.Type) {
 			validator.Type = reflect.Int
 		}
+		code := CodeInvalidType
+		if validator.Type == reflect.Invalid {
+			code = CodeInvalidRule // the rule has no type, so no value can match
+		}
 		if validator.CustomMsg.OnTypeNotMatch != nil {
-			return nil, buildMessage(CodeInvalidType, *validator.CustomMsg.OnTypeNotMatch, MessageMeta{
+			return nil, buildMessage(code, *validator.CustomMsg.OnTypeNotMatch, MessageMeta{
 				Field:        &field,
 				ExpectedType: &validator.Type,
 				ActualType:   &dataType,
 			})
 		}
-		return nil, buildErrorMessage(CodeInvalidType, field, "should be '"+validator.Type.String()+"'")
+		return nil, buildErrorMessage(code, field, "should be '"+validator.Type.String()+"'")
 	}
 
 	// Integer rules must reject fractional values from coerced sources (JSON
@@ -1166,16 +1177,20 @@ func validateEnumValue(data interface{}, dataType reflect.Kind, validator Rules,
 	}
 
 	if dataType != elemKind {
+		code := CodeInvalidType
+		if elemKind != reflect.String && !isIntegerFamily(elemKind) {
+			code = CodeInvalidRule // no value can match an enum of this type
+		}
 		// Use custom message for type mismatch if available, otherwise use custom enum message or default
 		if validator.CustomMsg.OnTypeNotMatch != nil {
 			expectedType := elemKind
-			return buildMessage(CodeInvalidType, *validator.CustomMsg.OnTypeNotMatch, MessageMeta{
+			return buildMessage(code, *validator.CustomMsg.OnTypeNotMatch, MessageMeta{
 				Field:        &field,
 				ExpectedType: &expectedType,
 				ActualType:   &dataType,
 			})
 		}
-		return withCode(CodeInvalidType, buildEnumErrorMessage(validator.Enum.Items, enumType, dataType))
+		return withCode(code, buildEnumErrorMessage(validator.Enum.Items, enumType, dataType))
 	}
 
 	switch dataType {

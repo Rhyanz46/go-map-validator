@@ -61,6 +61,14 @@ func TestErrorCodes(t *testing.T) {
 		{"duplicates", uniqueList, arr{"a", "a"}, "f", "duplicate_items"},
 		{"bad enum rule", mv.Rules{Enum: &mv.EnumField[any]{Items: 1}}, 1, "f", "invalid_rule"},
 		{"bad regex rule", mv.Str().Regex("("), "a", "f", "invalid_rule"},
+		{"bad default", mv.Str().WithMax(1).Default("ab"), nil, "f", "invalid_rule"},
+		{"bad default type", mv.Str().Default(5), nil, "f", "invalid_rule"},
+		{"bad default enum", mv.StrEnum("a").Default("b"), nil, "f", "invalid_rule"},
+		{"bad default item", mv.List(mv.Str().WithMax(1)).Default(arr{"ab"}), nil, "f[0]", "invalid_rule"},
+		{"bad default count", mv.List(mv.Str()).WithMax(1).Default(arr{"a", "b"}), nil, "f", "invalid_rule"},
+		{"no type", mv.Rules{}, 1, "f", "invalid_rule"},
+		{"enum of any", mv.Rules{Enum: &mv.EnumField[any]{Items: []any{"a"}}}, "a", "f", "invalid_rule"},
+		{"enum of bool", mv.Rules{Enum: &mv.EnumField[any]{Items: []bool{true}}}, "a", "f", "invalid_rule"},
 		{"bad date rule", mv.Date().WithMin(1), "2026-01-01", "f", "invalid_rule"},
 	}
 	msg := func() *string { return mv.SetMessage("custom text") }
@@ -143,5 +151,14 @@ func TestCodeOfOtherErrors(t *testing.T) {
 	var syntaxErr *syntax.Error
 	if mv.CodeOf(err) != mv.CodeInvalidRule || !errors.As(err, &syntaxErr) {
 		t.Fatalf("the regex error must stay reachable, got %s", reflect.TypeOf(err))
+	}
+}
+
+func TestBadDefaultKeepsErrorLimit(t *testing.T) {
+	rules := mv.BuildRoles().SetRule("f", mv.List(mv.Str().WithMax(1)).Default(arr{"ab", "cd", "ef"})).Done()
+	first, all := runBoth(t, rules, obj{}, 2)
+	ve := collected(t, all)
+	if len(ve.Errors) != 2 || !ve.Truncated || ve.Errors[0].Error() != first.Error() {
+		t.Fatalf("got %d errors, truncated %v, first %v", len(ve.Errors), ve.Truncated, first)
 	}
 }

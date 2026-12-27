@@ -34,13 +34,14 @@ const (
 	CodeTooLate          ErrorCode = "too_late"
 	CodeDuplicateItems   ErrorCode = "duplicate_items" // ListRules.Unique
 	CodeNotUnique        ErrorCode = "not_unique"      // UniqueFrom: same value as another field
-	CodeCustom           ErrorCode = "custom"          // returned by your own function, e.g. a manipulator
-	CodeInvalidRule      ErrorCode = "invalid_rule"    // a mistake in the rules, not in the data
+	CodeCustom           ErrorCode = "custom"          // from your own function, e.g. a manipulator; only in FieldError
+	CodeInvalidRule      ErrorCode = "invalid_rule"    // a mistake in the rules, not in the data, e.g. an invalid Default
 )
 
 // CodeOf returns the code of a validation error, also one from RunValidate,
 // ValidateJSON or ValidateValue. For ValidationErrors it is the code of the
-// first error. Errors that have no code, such as ErrNoRules, give "".
+// first error. Errors that have no code give "": ErrNoRules, for example, or the
+// error of a manipulator, which RunValidate and ValidateJSON return untouched.
 func CodeOf(err error) ErrorCode {
 	var fieldErr *FieldError
 	if errors.As(err, &fieldErr) {
@@ -65,6 +66,14 @@ func (e *codedError) Unwrap() error { return e.err }
 
 func withCode(code ErrorCode, err error) error {
 	return &codedError{code: code, err: err}
+}
+
+// asRuleError marks an error in a default value as a mistake in the rules.
+func asRuleError(err error) error {
+	if err == nil || err == errLimitReached {
+		return err
+	}
+	return withCode(CodeInvalidRule, err)
 }
 
 // belowMinCode returns the code for a value of this kind under its minimum.

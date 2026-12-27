@@ -256,7 +256,7 @@ texts := map[map_validator.ErrorCode]string{
 out[fe.Path] = texts[fe.Code]
 ```
 
-`map_validator.CodeOf(err)` returns the code of an error from `RunValidate`, `ValidateJSON` or `ValidateValue`. It returns `""` for errors that have no code, such as `ErrNoRules`. A custom message does not change the code. Released codes keep their meaning, but new versions can add codes, so keep a default text.
+`map_validator.CodeOf(err)` returns the code of an error from `RunValidate`, `ValidateJSON` or `ValidateValue`. It returns `""` for errors that have no code, such as `ErrNoRules` or an error from your own manipulator, which `RunValidate` and `ValidateJSON` return untouched. A custom message does not change the code. Released codes keep their meaning, but new versions can add codes, so keep a default text.
 
 | Code | Meaning |
 |---|---|
@@ -273,8 +273,8 @@ out[fe.Path] = texts[fe.Code]
 | `too_early`, `too_late` | date or time |
 | `duplicate_items` | repeated value in a list (`ListRules.Unique`) |
 | `not_unique` | same value as another field (`UniqueFrom`) |
-| `custom` | the error comes from your own function, such as a manipulator |
-| `invalid_rule` | a mistake in the rules, not in the data |
+| `custom` | the error comes from your own function, such as a manipulator; only in `FieldError.Code` |
+| `invalid_rule` | a mistake in the rules, not in the data, such as an invalid `Default` |
 
 ## Nested Objects
 
