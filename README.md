@@ -14,7 +14,7 @@ Examples: see the test suite: https://github.com/Rhyanz46/go-map-validator/tree/
 **Breaking: v0.0.50 rejects some input that v0.0.49 accepts.** No exported API changes, so your code still compiles, but check these four points before upgrading:
 
 - **Strict forms**: with `Setting{Strict: true}`, `LoadFormHttp` now rejects undeclared keys in the request body, including file parts, as with JSON. Declare every extra key your form sends, such as CSRF tokens and named submit buttons: `SetRule("csrf_token", map_validator.Any().Nullable())`. URL query keys are not rejected. See [Strict Mode](#strict-mode).
-- **`Email()`**: clearly broken addresses such as `@b.c`, `a b@c.d`, or `a@b..c` are rejected. So are surrounding spaces, even if you trim with a manipulator, because manipulators run after validation.
+- **`Email()`**: clearly broken addresses such as `@b.c`, `a b@c.d`, or `a@b..c` are rejected. Surrounding spaces still pass, so trimming with a manipulator keeps working.
 - **`List(Any())`**: the value must be a list, and container `WithMin`/`WithMax` and `ListRules.Unique` apply. Elements stay completely free, including `null`.
 - **`LoadJsonHttp` / `ValidateJSON`**: anything but whitespace after the first JSON value returns `ErrInvalidJsonFormat`.
 
@@ -476,7 +476,7 @@ Strict mode only sees what `net/http` parses: it does not notice undeclared keys
 
 - JSON numbers decode as `float64` within float64's exact range; integer literals beyond 2^53 are preserved as `int64` end-to-end. Integer rules accept whole numbers and reject fractional values.
 - `LoadFormHttp` auto-coerces scalar values: numbers become `float64` (integers beyond 2^53 stay `int64`), booleans become `bool`; unparseable values stay strings and fail the declared type check. Compound rules (`Object`, `ListObject`, `List`) are rejected with `ErrUnsupportType`, and file fields bind through `Bind()` as `FileRequest`.
-- Email validation only rejects clearly broken addresses: it requires exactly one `@`, a non-empty local part, no whitespace, and a domain that contains a dot and has no empty label. It is not full RFC compliance. Manipulators run after validation, so trimming there does not rescue an address with surrounding spaces.
+- Email validation only rejects clearly broken addresses: it requires exactly one `@`, a non-empty local part, no whitespace inside, and a domain that contains a dot and has no empty label. It is not full RFC compliance. Surrounding whitespace passes and stays in the value; remove it with a trim manipulator.
 - Error reporting returns the first encountered error (no multi-error aggregation with field paths yet). Evaluation order is deterministic: rule keys are validated in sorted order and strict-mode unknown-key errors are reported first.
 - Custom messages are not yet available for: null errors and specific `RequiredWithout` / `RequiredIf` messages.
 - Empty rules no longer panic. `SetRules` accepts them silently; the subsequent `Load` / `LoadJsonHttp` / `LoadFormHttp` returns `ErrNoRules` so callers can handle it uniformly.

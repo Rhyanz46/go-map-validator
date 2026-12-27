@@ -260,7 +260,7 @@ func TestV0050_Email_BrokenRejected(t *testing.T) {
 	for _, in := range []string{
 		"", "plain", "a@b", "a@", "@", "@.", "a@.", "a@b.", "a@.b", "a@b..c", "a@b.c.",
 		"@b.com", "a@b@c.com", "a@b.com@", "a@b.com@c", "a@@b.com",
-		"a b@c.com", "a@b .com", " a@b.com", "a@b.com ", "a@b.com\n", "a\t@b.com",
+		"a b@c.com", "a@b .com", "a\t@b.com", " ", " @b.com ", " a@b. ", " a b@c.com ",
 		"a\u00a0b@c.com", "a@b.\u3000com",
 	} {
 		t.Run(in, func(t *testing.T) {
@@ -276,6 +276,35 @@ func TestV0050_Email_ReasonableAccepted(t *testing.T) {
 		"user@[1.2.3.4]", "UPPER@EXAMPLE.COM",
 	} {
 		t.Run(in, func(t *testing.T) { v50WantOK(t, v50Email(in)) })
+	}
+}
+
+// Manipulators run after validation, so surrounding whitespace must pass for a
+// trim manipulator to be able to remove it. Without one the value is untouched.
+func TestV0050_Email_SurroundingWhitespaceAccepted(t *testing.T) {
+	trim := func(v interface{}) (interface{}, error) { return strings.TrimSpace(v.(string)), nil }
+	for _, in := range []string{" a@b.com", "a@b.com ", "a@b.com\n", "\ta@b.com\r\n", "\u00a0a@b.com\u3000"} {
+		t.Run(in, func(t *testing.T) {
+			for _, tc := range []struct {
+				rules mv.RulesWrapper
+				want  string
+			}{
+				{mv.BuildRoles().SetRule("email", mv.Email()), in},
+				{mv.BuildRoles().SetRule("email", mv.Email()).SetManipulator("email", trim), "a@b.com"},
+			} {
+				op, err := mv.NewValidateBuilder().SetRules(tc.rules).Load(map[string]interface{}{"email": in})
+				if err != nil {
+					t.Fatal(err)
+				}
+				res, err := op.RunValidate()
+				if err != nil {
+					t.Fatalf("expected %q to pass, got: %v", in, err)
+				}
+				if got := res.GetData()["email"]; got != tc.want {
+					t.Fatalf("expected %q, got %q", tc.want, got)
+				}
+			}
+		})
 	}
 }
 

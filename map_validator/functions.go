@@ -26,8 +26,11 @@ func isEqualString(current, allowedField string) bool {
 }
 
 // isEmail rejects only clearly broken addresses; it is deliberately not an RFC
-// validator, so plus tags, unicode and subdomains all pass.
+// validator, so plus tags, unicode and subdomains all pass. Surrounding
+// whitespace passes too: manipulators run after validation, so rejecting it here
+// would break rules that trim the address with a manipulator.
 func isEmail(email string) bool {
+	email = strings.TrimSpace(email)
 	if strings.IndexFunc(email, unicode.IsSpace) >= 0 {
 		return false
 	}

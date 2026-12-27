@@ -133,9 +133,9 @@ Example: rule `Int()` accepts JSON `"port": 80` (float64 under the hood) as vali
 
 ### Email
 
-- Requires exactly one `@`, a non-empty local part, no whitespace, and a domain that contains a dot and has no empty label. Rejects `@b.c`, `a b@c.d`, `a@b.`, `a@b..c`. Plus tags, unicode, and subdomains pass.
+- Requires exactly one `@`, a non-empty local part, no whitespace inside, and a domain that contains a dot and has no empty label. Rejects `@b.c`, `a b@c.d`, `a@b.`, `a@b..c`. Plus tags, unicode, and subdomains pass.
 - Not RFC validation. Use `Str().Regex(pattern)` for stricter or looser rules.
-- Manipulators run after validation, so a trim manipulator does not rescue `" a@b.com "`.
+- Surrounding whitespace (`" a@b.com "`) passes and stays in the value; remove it with a trim manipulator, which runs after validation.
 
 ### UUID / UUIDToString
 

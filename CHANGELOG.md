@@ -64,7 +64,7 @@ Strict mode only sees what `net/http` parses. Undeclared keys go unnoticed in ur
 
 **Affects you if** you use `Email()` or `Rules{Email: true}`.
 
-An address now needs exactly one `@`, a non-empty local part, no whitespace, and a domain that contains a dot and has no empty label. This is still not RFC validation.
+An address now needs exactly one `@`, a non-empty local part, no whitespace inside, and a domain that contains a dot and has no empty label. This is still not RFC validation.
 
 | Input | Before | After |
 |---|---|---|
@@ -73,21 +73,11 @@ An address now needs exactly one `@`, a non-empty local part, no whitespace, and
 | `a b@c.d` | accepted | rejected |
 | `a@.b`, `a@b.`, `a@b..c` | accepted | rejected |
 | `a@b.c@d` | accepted | rejected |
-| `" a@b.com "` (surrounding spaces) | accepted | rejected |
+| `" a@b.com "` (surrounding spaces) | accepted | accepted |
 
-**Watch out for trimming.** Manipulators run after validation, so a trim manipulator no longer rescues an address with surrounding spaces. Trim in the client, or accept the spaces with a regex and keep the manipulator:
+Surrounding whitespace is ignored by the check but stays in the value, as before. Manipulators run after validation, so a trim manipulator on an `Email()` field keeps working. Without one, trim the value yourself before storing it.
 
-```go
-// before
-SetRule("email", map_validator.Email().WithMax(255)).
-SetManipulator("email", trim)
-
-// after
-SetRule("email", map_validator.Str().WithMax(255).Regex(`^\s*[^@\s]+@[^@\s.]+(\.[^@\s.]+)+\s*$`)).
-SetManipulator("email", trim)
-```
-
-If broken addresses are already stored and must keep working, for example at login, use the old check: ``Str().Regex(`^[^@]*@[^@]*\.`)``. Both regex versions report `is not valid regex` instead of `is not valid email`, unless you set `CustomMsg.OnRegexString`.
+If broken addresses are already stored and must keep working, for example at login, use the old check: ``Str().Regex(`^[^@]*@[^@]*\.`)``. It reports `is not valid regex` instead of `is not valid email`, unless you set `CustomMsg.OnRegexString`.
 
 #### 3. `List(Any())` requires a list
 
@@ -163,7 +153,7 @@ The body is now read to the end. A read error after a complete value, such as an
 ### Internal
 
 - Item-count and uniqueness checks for primitive lists moved into a shared helper, `validateListContainer`.
-- 26 regression tests in `test/breaking_v0050_test.go`.
+- 27 regression tests in `test/breaking_v0050_test.go`.
 
 ## [v0.0.49]
 
