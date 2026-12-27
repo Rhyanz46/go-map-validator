@@ -17,7 +17,6 @@ and this project adheres to incremental patch versioning (`v0.0.x`).
 - **`ValidateValue` checks inside objects.** With `NestedObject` and `ListOfObject` it only checked that the value was an object or a list. It now applies the inner rules, strict mode and manipulators, and returns only the declared keys, like `RunValidate`.
 - **Limit messages are readable.** `should be or lower than 3` is now `should have at most 3 characters`, `should have at most 3 items` or `should be at most 3`; the minimum uses `at least`.
 - **Float rules name their type.** A wrong value for `Float64()` in JSON or a form said `should be 'int'` (`should be integer` in a list); it now says `float64`. `${expected_type}` changes in the same way.
-
 - **`List(elem.Default(v))` sets the default of the elements.** `null` items become `v`. For every type except dates they stayed `null`. A missing list is now `null` instead of an `invalid_rule` error. If `v` is a list itself, it is still the default of the whole list.
 - **An empty list of objects stays `[]`.** `RunValidate` returned a nil slice for it, which became `null` in JSON.
 
