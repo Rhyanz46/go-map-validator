@@ -90,6 +90,8 @@ func buildMessage(msg string, meta MessageMeta) error {
 	uniqueTargetVar := "${unique_target}"
 	actualValueVar := "${actual_value}"
 	enumValuesVar := "${enum_values}"
+	expectedMinTimeVar := "${expected_min_time}"
+	expectedMaxTimeVar := "${expected_max_time}"
 	if strings.Contains(msg, fieldVar) {
 		if meta.Field != nil {
 			v := *meta.Field
@@ -137,6 +139,13 @@ func buildMessage(msg string, meta MessageMeta) error {
 			v := *meta.UniqueTarget
 			msg = strings.ReplaceAll(msg, uniqueTargetVar, v)
 		}
+	}
+	// before the actual value, so input text is never treated as a placeholder
+	if meta.ExpectedMinTime != nil {
+		msg = strings.ReplaceAll(msg, expectedMinTimeVar, *meta.ExpectedMinTime)
+	}
+	if meta.ExpectedMaxTime != nil {
+		msg = strings.ReplaceAll(msg, expectedMaxTimeVar, *meta.ExpectedMaxTime)
 	}
 	if strings.Contains(msg, actualValueVar) {
 		if meta.ActualValue != nil {
@@ -492,9 +501,17 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		if !validator.NilIfNull && validator.IfNull != nil {
 			// A default value goes through the same validation as any other
 			// value — an invalid default is a rule error, not a silent bypass.
+			if validator.File {
+				// The default is set by the developer, not sent as JSON
+				dataFrom = fromMapString
+			}
 			return validateValueInternal(validator.IfNull, validator, dataFrom, field, onItemError)
 		}
 		return nil, nil
+	}
+
+	if err := checkTimeRule(validator, field); err != nil {
+		return nil, err
 	}
 
 	// Any() short-circuit: skip all type/format/range checks. The field is
@@ -539,6 +556,7 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		!validator.UUIDToString &&
 		!validator.IPv4OptionalPrefix &&
 		!validator.Email &&
+		!validator.isTimeRule() &&
 		validator.Enum == nil &&
 		validator.Object == nil &&
 		validator.ListObject == nil &&
@@ -620,11 +638,18 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		// Primitive list: validate each element
 		allValid := true
 		for index, it := range sliceDataX {
-			if err := validateListElement(it, validator, originalElementKind, dataFrom, field); err != nil {
+			converted, err := validateListElement(it, validator, originalElementKind, dataFrom, field)
+			if err != nil {
 				allValid = false
 				if err = onItemError(index, err); err != nil {
 					return nil, err
 				}
+				continue
+			}
+			// Only date rules return converted elements; other lists keep the
+			// original ones. sliceDataX is a copy, so the input does not change.
+			if validator.isTimeRule() {
+				sliceDataX[index] = converted
 			}
 		}
 		if err := validateListContainer(sliceDataX, validator, field, allValid); err != nil {
@@ -634,6 +659,18 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 	}
 
 	if validator.File {
+		// JSON cannot carry a file, so plain JSON here is unvalidated input
+		if (dataFrom == fromHttpJson || dataFrom == fromJSONEncoder) && isPlainJSONValue(data) {
+			if validator.CustomMsg.OnTypeNotMatch != nil {
+				expectedType := reflect.TypeOf(FileRequest{}).Kind()
+				return nil, buildMessage(*validator.CustomMsg.OnTypeNotMatch, MessageMeta{
+					Field:        &field,
+					ExpectedType: &expectedType,
+					ActualType:   &dataType,
+				})
+			}
+			return nil, buildErrorMessage(field, "is not valid file")
+		}
 		//this will return FileRequest
 		return data, nil
 	}
@@ -745,11 +782,23 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		result = stringIp
 	}
 
+	if validator.isTimeRule() {
+		t, err := validateTimeValue(data, validator, dataFrom, field)
+		if err != nil {
+			return nil, err
+		}
+		result = t
+	}
+
 	// legacy ListObject fallback occurs via early list handling
 	if validator.AnonymousObject || validator.Object != nil {
 		res, err := toMapStringInterface(data)
 		if err != nil {
 			return nil, buildErrorMessage(field, "is not valid object")
+		}
+		// every source needs this: a Default can hold time.Time values
+		if validator.Object != nil {
+			restoreTimes(res, data, validator.Object)
 		}
 		return res, nil
 	}
@@ -871,8 +920,8 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 }
 
 // validateListElement checks one element of a primitive list. elementKind is the
-// declared kind of the elements.
-func validateListElement(it interface{}, validator Rules, elementKind reflect.Kind, dataFrom loadFromType, field string) error {
+// declared kind of the elements. It returns the validated element.
+func validateListElement(it interface{}, validator Rules, elementKind reflect.Kind, dataFrom loadFromType, field string) (interface{}, error) {
 	var elementMinPtr, elementMaxPtr *int64
 	if lr, ok := validator.List.(*rulesWrapper); ok {
 		// Treat ListRules.Min/Max as element content length constraints (string only)
@@ -903,26 +952,26 @@ func validateListElement(it interface{}, validator Rules, elementKind reflect.Ki
 				actualLen := int64(utf8.RuneCountInString(strItem))
 				if actualLen < *elementMinPtr {
 					if validator.CustomMsg.OnMin != nil {
-						return buildMessage(*validator.CustomMsg.OnMin, MessageMeta{
+						return nil, buildMessage(*validator.CustomMsg.OnMin, MessageMeta{
 							Field:             &field,
 							ExpectedMinLength: elementMinPtr,
 							ActualLength:      anyPtr(actualLen),
 						})
 					}
-					return buildErrorMessagef(field, "should be or greater than %v", *elementMinPtr)
+					return nil, buildErrorMessagef(field, "should be or greater than %v", *elementMinPtr)
 				}
 			}
 			if elementMaxPtr != nil {
 				actualLen := int64(utf8.RuneCountInString(strItem))
 				if actualLen > *elementMaxPtr {
 					if validator.CustomMsg.OnMax != nil {
-						return buildMessage(*validator.CustomMsg.OnMax, MessageMeta{
+						return nil, buildMessage(*validator.CustomMsg.OnMax, MessageMeta{
 							Field:             &field,
 							ExpectedMaxLength: elementMaxPtr,
 							ActualLength:      anyPtr(actualLen),
 						})
 					}
-					return buildErrorMessagef(field, "should be or lower than %v", *elementMaxPtr)
+					return nil, buildErrorMessagef(field, "should be or lower than %v", *elementMaxPtr)
 				}
 			}
 		}
@@ -933,24 +982,24 @@ func validateListElement(it interface{}, validator Rules, elementKind reflect.Ki
 			if elementMinPtr != nil && (num < float64(*elementMinPtr) || math.IsNaN(num)) {
 				if validator.CustomMsg.OnMin != nil {
 					actualLen := floatLength(num)
-					return buildMessage(*validator.CustomMsg.OnMin, MessageMeta{
+					return nil, buildMessage(*validator.CustomMsg.OnMin, MessageMeta{
 						Field:             &field,
 						ExpectedMinLength: elementMinPtr,
 						ActualLength:      anyPtr(actualLen),
 					})
 				}
-				return buildErrorMessagef(field, "should be or greater than %v", *elementMinPtr)
+				return nil, buildErrorMessagef(field, "should be or greater than %v", *elementMinPtr)
 			}
 			if elementMaxPtr != nil && (num > float64(*elementMaxPtr) || math.IsNaN(num)) {
 				if validator.CustomMsg.OnMax != nil {
 					actualLen := floatLength(num)
-					return buildMessage(*validator.CustomMsg.OnMax, MessageMeta{
+					return nil, buildMessage(*validator.CustomMsg.OnMax, MessageMeta{
 						Field:             &field,
 						ExpectedMaxLength: elementMaxPtr,
 						ActualLength:      anyPtr(actualLen),
 					})
 				}
-				return buildErrorMessagef(field, "should be or lower than %v", *elementMaxPtr)
+				return nil, buildErrorMessagef(field, "should be or lower than %v", *elementMaxPtr)
 			}
 		}
 	}
@@ -966,15 +1015,12 @@ func validateListElement(it interface{}, validator Rules, elementKind reflect.Ki
 			if isIntegerFamily(expectedKind) {
 				noun = "integer"
 			}
-			return buildErrorMessagef(field, "should be %s", noun)
+			return nil, buildErrorMessagef(field, "should be %s", noun)
 		}
 	}
 
 	// Recursive validation for each element
-	if _, err := validateValueInternal(it, tmpRule, dataFrom, field, nil); err != nil {
-		return err
-	}
-	return nil
+	return validateValueInternal(it, tmpRule, dataFrom, field, nil)
 }
 
 // validateListContainer checks the constraints that belong to a primitive list
@@ -986,10 +1032,10 @@ func validateListContainer(items []interface{}, validator Rules, field string, c
 	// List(elem) moves the element's CustomMsg to this rule. When the element has
 	// its own limit, OnMin/OnMax describe that limit, not the item count.
 	countMsg := validator.CustomMsg
-	if hasListRules && lr.ListRules.Min != nil {
+	if (hasListRules && lr.ListRules.Min != nil) || validator.MinTime != nil {
 		countMsg.OnMin = nil
 	}
-	if hasListRules && lr.ListRules.Max != nil {
+	if (hasListRules && lr.ListRules.Max != nil) || validator.MaxTime != nil {
 		countMsg.OnMax = nil
 	}
 	// list-size Min/Max come from outer rule (container size)
@@ -997,6 +1043,9 @@ func validateListContainer(items []interface{}, validator Rules, field string, c
 		return err
 	}
 	// enforce element uniqueness when declared via ListRules.Unique
+	if checkUnique && hasListRules && lr.ListRules.Unique && validator.isTimeRule() {
+		items = timeKeys(items)
+	}
 	if checkUnique && hasListRules && lr.ListRules.Unique && hasDuplicates(items) {
 		if validator.CustomMsg.OnUnique != nil {
 			return buildMessage(*validator.CustomMsg.OnUnique, MessageMeta{Field: &field})
@@ -1401,6 +1450,16 @@ func normalizeJSONNumbers(v interface{}) interface{} {
 		return string(t)
 	}
 	return v
+}
+
+// isPlainJSONValue reports whether v has a type that decoded JSON can hold, as
+// opposed to a Go value such as FileRequest that an extension put in the data.
+func isPlainJSONValue(v interface{}) bool {
+	switch v.(type) {
+	case string, bool, float64, int64, json.Number, map[string]interface{}, []interface{}:
+		return true
+	}
+	return false
 }
 
 func isDataInList[T validatorType](key T, data []T) (result bool) {
