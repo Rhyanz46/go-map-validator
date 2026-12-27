@@ -14,6 +14,7 @@ type chainState struct {
 	errs        []error
 	parent      *chainState
 	children    []*chainState
+	path        *pathNode // set only by RunValidateAll
 }
 
 func (cs *chainState) AddError(err error) ChainerType {

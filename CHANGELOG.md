@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to incremental patch versioning (`v0.0.x`).
 
+## [Unreleased]
+
+### Added
+
+- `RunValidateAll(maxErrors)` and `ValidateJSONAll[T](r, rules, maxErrors)` return all validation errors at once instead of only the first. The error is a `*ValidationErrors`; each `FieldError` in it has a `Path` such as `address.city`, `items[2].name` or `tags[1]`.
+  - The limit is `DefaultMaxErrors` (100) when `maxErrors` is zero or less. `Truncated` is true when there were more errors.
+  - Manipulators and `UniqueFrom` are skipped once a value fails validation. `ListRules.Unique` is skipped only for a list that has an invalid element.
+  - `Error()` returns the first message, and `errors.Is` / `errors.As` look at every collected error.
+
+`RunValidate` and `ValidateJSON` still stop at the first error, with the same messages.
+
 ## [v0.0.50]
 
 **BREAKING: v0.0.50 rejects some input that v0.0.49 accepts.** Validation results

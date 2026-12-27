@@ -160,6 +160,10 @@ type wrapperRunState struct {
 	nullFields      []string
 	requiredWithout map[string][]string
 	requiredIf      map[string][]string
+
+	// set only by RunValidateAll; path is the location of this scope
+	errs *errorCollector
+	path *pathNode
 }
 
 func newWrapperRunState() *wrapperRunState {
@@ -176,11 +180,23 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 		nodeKey = fmt.Sprintf("%s[%d]", pChain.GetKey(), len(pChain.GetChildren())-1)
 	}
 	cChain := pChain.AddChild().SetKey(nodeKey)
+	path := state.at(key)
+	var onItemError itemErrorFunc
+	if path != nil {
+		cChain.(*chainState).path = path
+		onItemError = func(index int, itemErr error) error {
+			return state.fail(path.item(index), itemErr)
+		}
+	}
 	var endOfLoop bool
 
-	res, err = validate(key, data, rule, loadedFrom)
-	if err != nil {
-		return nil, err
+	res, err = validateField(key, data, rule, loadedFrom, onItemError)
+	failed := err != nil
+	if failed {
+		if err = state.fail(path, err); err != nil {
+			return nil, err
+		}
+		res = nil
 	}
 
 	if res != nil {
@@ -198,7 +214,9 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 			cChain.SetCustomMsg(&rule.CustomMsg)
 		}
 
-		if res != nil {
+		// A failed field counts as filled. Leaving it out would skip the
+		// conditional checks below, which wait until every rule is seen.
+		if res != nil || failed {
 			state.filledField = append(state.filledField, key)
 		} else {
 			state.nullFields = append(state.nullFields, key)
@@ -247,7 +265,10 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 				}
 			}
 			if !required {
-				return nil, fmt.Errorf("if field '%s' is null you need to put value in %v field", dep, dependenciesField)
+				err = fmt.Errorf("if field '%s' is null you need to put value in %v field", dep, dependenciesField)
+				if err = state.fail(state.at(dependenciesField[0]), err); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
@@ -280,7 +301,10 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 				}
 			}
 			if !required {
-				return nil, fmt.Errorf("if field '%s' is filled you need to put value in %v field also", dep, dependenciesField)
+				err = fmt.Errorf("if field '%s' is filled you need to put value in %v field also", dep, dependenciesField)
+				if err = state.fail(state.at(dependenciesField[0]), err); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
@@ -292,14 +316,14 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 		if !ok {
 			// a rule carrying both Object and ListObject can land here with a
 			// slice — report a validation error instead of panicking
-			return nil, buildErrorMessage(key, "is not valid object")
+			return nil, state.fail(path, buildErrorMessage(key, "is not valid object"))
 		}
+		innerState := state.scope(path)
 		if rule.Object.getSetting().Strict {
-			if err := checkStrictKeys(rule.Object, objRes); err != nil {
+			if err := checkStrictKeys(rule.Object, objRes, innerState); err != nil {
 				return nil, err
 			}
 		}
-		innerState := newWrapperRunState()
 		objRules := rule.Object.getRules()
 		for _, keyX := range sortedKeys(objRules) {
 			_, err = validateRecursive(cChain, rule.Object, innerState, keyX, objRes, objRules[keyX], fromJSONEncoder)
@@ -318,19 +342,20 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 		listRes, ok := res.([]interface{})
 		if !ok {
 			// symmetric guard for a rule carrying both Object and ListObject
-			return nil, buildErrorMessage(key, "is not valid list object")
+			return nil, state.fail(path, buildErrorMessage(key, "is not valid list object"))
 		}
 		var manipulated []interface{}
-		for _, xRes := range listRes {
+		errCount := state.errorCount()
+		for index, xRes := range listRes {
 			if m, ok := xRes.(map[string]interface{}); ok {
 				// Validate as object with the provided child rules
+				itemState := state.scope(path.item(index))
 				if innerWrapper.getSetting().Strict {
-					if err := checkStrictKeys(innerWrapper, m); err != nil {
+					if err := checkStrictKeys(innerWrapper, m, itemState); err != nil {
 						return nil, err
 					}
 				}
 				tmpChain := newChainer().SetKey(chainKey)
-				itemState := newWrapperRunState()
 				itemRules := innerWrapper.getRules()
 				for _, keyX := range sortedKeys(itemRules) {
 					_, err = validateRecursive(tmpChain, innerWrapper, itemState, keyX, m, itemRules[keyX], fromJSONEncoder)
@@ -341,14 +366,11 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 				// The item chain is detached from the root chain, so run its
 				// manipulators and unique checks locally — otherwise they are
 				// silently skipped by the root-level traversal in RunValidate.
-				if err = tmpChain.GetResult().RunManipulator(); err != nil {
+				if err = finishChain(tmpChain, itemState.errs); err != nil {
 					return nil, err
 				}
-				tmpChain.GetResult().RunUniqueChecker()
-				for _, itemErr := range tmpChain.GetResult().GetErrors() {
-					if itemErr != nil {
-						return nil, itemErr
-					}
+				if state.errorCount() > errCount {
+					continue // the run fails, so the data is not needed
 				}
 				// collect validated/manipulated item data back into the slice
 				itemMapFull := tmpChain.GetResult().ToMap()
@@ -359,6 +381,9 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 					}
 				}
 				manipulated = append(manipulated, filtered)
+			} else if rule.List != nil && rule.Object != nil && !rule.Any {
+				// validateField already reported this non-object item
+				continue
 			} else {
 				// Fallback: treat as primitive element; validate against parent rule flags (e.g., UUID, Email)
 				tmpRule := rule
@@ -367,16 +392,25 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 				tmpRule.List = nil
 				tmpPayload := map[string]interface{}{key: xRes}
 				if _, err := validate(key, tmpPayload, tmpRule, fromJSONEncoder); err != nil {
-					return nil, err
+					if err = state.fail(path.item(index), err); err != nil {
+						return nil, err
+					}
 				}
 				manipulated = append(manipulated, xRes)
 			}
 		}
 		// Min/Max on a list-of-objects rule constrain the item count
-		if err := validateItemCount(int64(len(manipulated)), rule.Min, rule.Max, rule.CustomMsg, key); err != nil {
-			return nil, err
+		if err := validateItemCount(int64(len(listRes)), rule.Min, rule.Max, rule.CustomMsg, key); err != nil {
+			if err = state.fail(path, err); err != nil {
+				return nil, err
+			}
 		}
-		cChain.SetValue(manipulated)
+		if state.errorCount() > errCount {
+			// Without a value, manipulators and unique checks skip this list.
+			cChain.SetValue(nil)
+		} else {
+			cChain.SetValue(manipulated)
+		}
 	}
 
 	return res, nil
@@ -392,11 +426,21 @@ func ValidateValue(data interface{}, validator Rules, dataFrom LoadFromType, fie
 		fieldName = field[0]
 	}
 
-	return validateValueInternal(data, validator, loadFromType(dataFrom), fieldName)
+	return validateValueInternal(data, validator, loadFromType(dataFrom), fieldName, nil)
 }
 
 // validate is the core field validator used across the package and tests
 func validate(field string, dataTemp map[string]interface{}, validator Rules, dataFrom loadFromType) (interface{}, error) {
+	return validateField(field, dataTemp, validator, dataFrom, nil)
+}
+
+// itemErrorFunc receives the error of one list element. When it returns nil,
+// validation goes on with the next element.
+type itemErrorFunc func(index int, err error) error
+
+// validateField is validate with an optional handler for list element errors.
+// Without a handler the first bad element ends the validation.
+func validateField(field string, dataTemp map[string]interface{}, validator Rules, dataFrom loadFromType, onItemError itemErrorFunc) (interface{}, error) {
 	// Handle RequiredWithout and RequiredIf fields by setting Null to true
 	if len(validator.RequiredWithout) > 0 || len(validator.RequiredIf) > 0 {
 		validator.Null = true
@@ -406,7 +450,7 @@ func validate(field string, dataTemp map[string]interface{}, validator Rules, da
 	data := dataTemp[field]
 
 	// Use the internal validation function
-	return validateValueInternal(data, validator, dataFrom, field)
+	return validateValueInternal(data, validator, dataFrom, field, onItemError)
 }
 
 // buildErrorMessage creates a natural error message based on field name
@@ -429,8 +473,11 @@ func buildErrorMessagef(field string, format string, args ...interface{}) error 
 }
 
 // validateValueInternal contains the actual validation logic
-func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromType, field string) (interface{}, error) {
+func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromType, field string, onItemError itemErrorFunc) (interface{}, error) {
 	var sliceData []interface{}
+	if onItemError == nil {
+		onItemError = func(_ int, err error) error { return err }
+	}
 
 	// null validation
 	if !validator.Null && data == nil {
@@ -442,7 +489,7 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		if !validator.NilIfNull && validator.IfNull != nil {
 			// A default value goes through the same validation as any other
 			// value — an invalid default is a rule error, not a silent bypass.
-			return validateValueInternal(validator.IfNull, validator, dataFrom, field)
+			return validateValueInternal(validator.IfNull, validator, dataFrom, field, onItemError)
 		}
 		return nil, nil
 	}
@@ -541,7 +588,7 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		// List(Any()): only the container is constrained; elements (including
 		// nulls) stay unchecked and the value is preserved verbatim.
 		if validator.Any {
-			if err := validateListContainer(sliceDataX, validator, field); err != nil {
+			if err := validateListContainer(sliceDataX, validator, field, true); err != nil {
 				return nil, err
 			}
 			return data, nil
@@ -551,9 +598,12 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		if validator.Object != nil || validator.ListObject != nil {
 			// ensure elements are objects for Object rules
 			if validator.Object != nil {
-				for _, it := range sliceDataX {
+				for index, it := range sliceDataX {
 					if _, ok := it.(map[string]interface{}); !ok {
-						return nil, buildErrorMessage(field, "is not valid list object")
+						err := buildErrorMessage(field, "is not valid list object")
+						if err = onItemError(index, err); err != nil {
+							return nil, err
+						}
 					}
 				}
 			}
@@ -561,110 +611,16 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		}
 
 		// Primitive list: validate each element
-		var elementMinPtr, elementMaxPtr *int64
-		if lr, ok := validator.List.(*rulesWrapper); ok {
-			// Treat ListRules.Min/Max as element content length constraints (string only)
-			elementMinPtr = lr.ListRules.Min
-			elementMaxPtr = lr.ListRules.Max
-		}
-		for _, it := range sliceDataX {
-			tmpRule := validator
-			tmpRule.List = nil
-			tmpRule.ListObject = nil
-			tmpRule.Object = nil
-			// restore element type for per-item validation
-			tmpRule.Type = originalElementKind
-			// By default, do not carry container Min/Max into element checks
-			tmpRule.Min = nil
-			tmpRule.Max = nil
-			// Apply element content constraints (pre-check) for string and numeric elements
-			if it != nil {
-				gotKind := reflect.TypeOf(it).Kind()
-				// Resolve effective element kind: explicit Type if provided, else infer from value
-				effectiveKind := originalElementKind
-				if effectiveKind == reflect.Invalid {
-					effectiveKind = gotKind
+		allValid := true
+		for index, it := range sliceDataX {
+			if err := validateListElement(it, validator, originalElementKind, dataFrom, field); err != nil {
+				allValid = false
+				if err = onItemError(index, err); err != nil {
+					return nil, err
 				}
-				// String length constraints
-				if effectiveKind == reflect.String && gotKind == reflect.String {
-					strItem, _ := asString(it)
-					if elementMinPtr != nil {
-						actualLen := int64(utf8.RuneCountInString(strItem))
-						if actualLen < *elementMinPtr {
-							if validator.CustomMsg.OnMin != nil {
-								return nil, buildMessage(*validator.CustomMsg.OnMin, MessageMeta{
-									Field:             &field,
-									ExpectedMinLength: elementMinPtr,
-									ActualLength:      anyPtr(actualLen),
-								})
-							}
-							return nil, buildErrorMessagef(field, "should be or greater than %v", *elementMinPtr)
-						}
-					}
-					if elementMaxPtr != nil {
-						actualLen := int64(utf8.RuneCountInString(strItem))
-						if actualLen > *elementMaxPtr {
-							if validator.CustomMsg.OnMax != nil {
-								return nil, buildMessage(*validator.CustomMsg.OnMax, MessageMeta{
-									Field:             &field,
-									ExpectedMaxLength: elementMaxPtr,
-									ActualLength:      anyPtr(actualLen),
-								})
-							}
-							return nil, buildErrorMessagef(field, "should be or lower than %v", *elementMaxPtr)
-						}
-					}
-				}
-				// Numeric value constraints
-				if isIntegerFamily(effectiveKind) && isIntegerFamily(gotKind) {
-					// normalize to float64 for comparison (named-type safe)
-					num := numericAsFloat64(it)
-					if elementMinPtr != nil && num < float64(*elementMinPtr) {
-						if validator.CustomMsg.OnMin != nil {
-							actualLen := int64(num)
-							return nil, buildMessage(*validator.CustomMsg.OnMin, MessageMeta{
-								Field:             &field,
-								ExpectedMinLength: elementMinPtr,
-								ActualLength:      anyPtr(actualLen),
-							})
-						}
-						return nil, buildErrorMessagef(field, "should be or greater than %v", *elementMinPtr)
-					}
-					if elementMaxPtr != nil && num > float64(*elementMaxPtr) {
-						if validator.CustomMsg.OnMax != nil {
-							actualLen := int64(num)
-							return nil, buildMessage(*validator.CustomMsg.OnMax, MessageMeta{
-								Field:             &field,
-								ExpectedMaxLength: elementMaxPtr,
-								ActualLength:      anyPtr(actualLen),
-							})
-						}
-						return nil, buildErrorMessagef(field, "should be or lower than %v", *elementMaxPtr)
-					}
-				}
-			}
-			// Pre-check element type mismatch to craft a clearer wording
-			// Only when element Type is explicitly set (avoid interfering with Enum/UUID/Regex-only rules)
-			if it != nil && tmpRule.Type != reflect.Invalid {
-				gotKind := reflect.TypeOf(it).Kind()
-				expectedKind := tmpRule.Type
-				allowIntCoerce := integerCoercion(dataFrom, expectedKind, gotKind)
-				if gotKind != expectedKind && !allowIntCoerce {
-					// Map kind to human-friendly noun (e.g., int/uint/float -> integer)
-					noun := expectedKind.String()
-					if isIntegerFamily(expectedKind) {
-						noun = "integer"
-					}
-					return nil, buildErrorMessagef(field, "should be %s", noun)
-				}
-			}
-
-			// Recursive validation for each element
-			if _, err := validateValueInternal(it, tmpRule, dataFrom, field); err != nil {
-				return nil, err
 			}
 		}
-		if err := validateListContainer(sliceDataX, validator, field); err != nil {
+		if err := validateListContainer(sliceDataX, validator, field, allValid); err != nil {
 			return nil, err
 		}
 		return sliceDataX, nil
@@ -907,9 +863,118 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 	return result, nil
 }
 
+// validateListElement checks one element of a primitive list. elementKind is the
+// declared kind of the elements.
+func validateListElement(it interface{}, validator Rules, elementKind reflect.Kind, dataFrom loadFromType, field string) error {
+	var elementMinPtr, elementMaxPtr *int64
+	if lr, ok := validator.List.(*rulesWrapper); ok {
+		// Treat ListRules.Min/Max as element content length constraints (string only)
+		elementMinPtr = lr.ListRules.Min
+		elementMaxPtr = lr.ListRules.Max
+	}
+	tmpRule := validator
+	tmpRule.List = nil
+	tmpRule.ListObject = nil
+	tmpRule.Object = nil
+	// restore element type for per-item validation
+	tmpRule.Type = elementKind
+	// By default, do not carry container Min/Max into element checks
+	tmpRule.Min = nil
+	tmpRule.Max = nil
+	// Apply element content constraints (pre-check) for string and numeric elements
+	if it != nil {
+		gotKind := reflect.TypeOf(it).Kind()
+		// Resolve effective element kind: explicit Type if provided, else infer from value
+		effectiveKind := elementKind
+		if effectiveKind == reflect.Invalid {
+			effectiveKind = gotKind
+		}
+		// String length constraints
+		if effectiveKind == reflect.String && gotKind == reflect.String {
+			strItem, _ := asString(it)
+			if elementMinPtr != nil {
+				actualLen := int64(utf8.RuneCountInString(strItem))
+				if actualLen < *elementMinPtr {
+					if validator.CustomMsg.OnMin != nil {
+						return buildMessage(*validator.CustomMsg.OnMin, MessageMeta{
+							Field:             &field,
+							ExpectedMinLength: elementMinPtr,
+							ActualLength:      anyPtr(actualLen),
+						})
+					}
+					return buildErrorMessagef(field, "should be or greater than %v", *elementMinPtr)
+				}
+			}
+			if elementMaxPtr != nil {
+				actualLen := int64(utf8.RuneCountInString(strItem))
+				if actualLen > *elementMaxPtr {
+					if validator.CustomMsg.OnMax != nil {
+						return buildMessage(*validator.CustomMsg.OnMax, MessageMeta{
+							Field:             &field,
+							ExpectedMaxLength: elementMaxPtr,
+							ActualLength:      anyPtr(actualLen),
+						})
+					}
+					return buildErrorMessagef(field, "should be or lower than %v", *elementMaxPtr)
+				}
+			}
+		}
+		// Numeric value constraints
+		if isIntegerFamily(effectiveKind) && isIntegerFamily(gotKind) {
+			// normalize to float64 for comparison (named-type safe)
+			num := numericAsFloat64(it)
+			if elementMinPtr != nil && num < float64(*elementMinPtr) {
+				if validator.CustomMsg.OnMin != nil {
+					actualLen := int64(num)
+					return buildMessage(*validator.CustomMsg.OnMin, MessageMeta{
+						Field:             &field,
+						ExpectedMinLength: elementMinPtr,
+						ActualLength:      anyPtr(actualLen),
+					})
+				}
+				return buildErrorMessagef(field, "should be or greater than %v", *elementMinPtr)
+			}
+			if elementMaxPtr != nil && num > float64(*elementMaxPtr) {
+				if validator.CustomMsg.OnMax != nil {
+					actualLen := int64(num)
+					return buildMessage(*validator.CustomMsg.OnMax, MessageMeta{
+						Field:             &field,
+						ExpectedMaxLength: elementMaxPtr,
+						ActualLength:      anyPtr(actualLen),
+					})
+				}
+				return buildErrorMessagef(field, "should be or lower than %v", *elementMaxPtr)
+			}
+		}
+	}
+	// Pre-check element type mismatch to craft a clearer wording
+	// Only when element Type is explicitly set (avoid interfering with Enum/UUID/Regex-only rules)
+	if it != nil && tmpRule.Type != reflect.Invalid {
+		gotKind := reflect.TypeOf(it).Kind()
+		expectedKind := tmpRule.Type
+		allowIntCoerce := integerCoercion(dataFrom, expectedKind, gotKind)
+		if gotKind != expectedKind && !allowIntCoerce {
+			// Map kind to human-friendly noun (e.g., int/uint/float -> integer)
+			noun := expectedKind.String()
+			if isIntegerFamily(expectedKind) {
+				noun = "integer"
+			}
+			return buildErrorMessagef(field, "should be %s", noun)
+		}
+	}
+
+	// Recursive validation for each element
+	if _, err := validateValueInternal(it, tmpRule, dataFrom, field, nil); err != nil {
+		return err
+	}
+	return nil
+}
+
 // validateListContainer checks the constraints that belong to a primitive list
 // itself rather than to its elements: item count and ListRules.Unique.
-func validateListContainer(items []interface{}, validator Rules, field string) error {
+// Pass checkUnique=false when an element is invalid: such elements can be large
+// objects or lists, which are slow to compare.
+func validateListContainer(items []interface{}, validator Rules, field string, checkUnique bool) error {
 	lr, hasListRules := validator.List.(*rulesWrapper)
 	// List(elem) moves the element's CustomMsg to this rule. When the element has
 	// its own limit, OnMin/OnMax describe that limit, not the item count.
@@ -925,7 +990,7 @@ func validateListContainer(items []interface{}, validator Rules, field string) e
 		return err
 	}
 	// enforce element uniqueness when declared via ListRules.Unique
-	if hasListRules && lr.ListRules.Unique && hasDuplicates(items) {
+	if checkUnique && hasListRules && lr.ListRules.Unique && hasDuplicates(items) {
 		if validator.CustomMsg.OnUnique != nil {
 			return buildMessage(*validator.CustomMsg.OnUnique, MessageMeta{Field: &field})
 		}
@@ -1204,7 +1269,7 @@ func sortedKeys(m map[string]Rules) []string {
 
 // checkStrictKeys rejects payload keys that have no matching rule at this
 // object level.
-func checkStrictKeys(wrapper RulesWrapper, data map[string]interface{}) error {
+func checkStrictKeys(wrapper RulesWrapper, data map[string]interface{}, state *wrapperRunState) error {
 	allowed := make([]string, 0, len(wrapper.getRules()))
 	for k := range wrapper.getRules() {
 		allowed = append(allowed, k)
@@ -1213,7 +1278,10 @@ func checkStrictKeys(wrapper RulesWrapper, data map[string]interface{}) error {
 	sort.Strings(keys)
 	for _, k := range keys {
 		if !isDataInList(k, allowed) {
-			return fmt.Errorf("'%s' is not allowed key", k)
+			err := fmt.Errorf("'%s' is not allowed key", k)
+			if err = state.fail(state.at(k), err); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

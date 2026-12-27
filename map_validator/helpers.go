@@ -21,12 +21,26 @@ import "net/http"
 // A nil request returns an error — it never panics. Empty rules return
 // ErrNoRules. The returned T is the zero value on any error path.
 func ValidateJSON[T any](r *http.Request, rules RulesWrapper) (T, error) {
+	return validateJSON[T](r, rules, (*finalOperation).RunValidate)
+}
+
+// ValidateJSONAll is ValidateJSON, except that it returns all validation errors
+// at once as a *ValidationErrors; see RunValidateAll. It stops after maxErrors
+// errors; zero or less means DefaultMaxErrors. Other errors (ErrNoRules,
+// ErrInvalidJsonFormat, Bind errors) are returned as they are.
+func ValidateJSONAll[T any](r *http.Request, rules RulesWrapper, maxErrors int) (T, error) {
+	return validateJSON[T](r, rules, func(op *finalOperation) (*ExtraOperationData, error) {
+		return op.RunValidateAll(maxErrors)
+	})
+}
+
+func validateJSON[T any](r *http.Request, rules RulesWrapper, run func(*finalOperation) (*ExtraOperationData, error)) (T, error) {
 	var zero T
 	op, err := NewValidateBuilder().SetRules(rules).LoadJsonHttp(r)
 	if err != nil {
 		return zero, err
 	}
-	extra, err := op.RunValidate()
+	extra, err := run(op)
 	if err != nil {
 		return zero, err
 	}
