@@ -9,6 +9,23 @@ Simple, declarative validation for Go maps and HTTP payloads with nested and lis
 
 Examples: see the test suite: https://github.com/Rhyanz46/go-map-validator/tree/main/test
 
+## Upcoming behavior changes in v0.0.50
+
+v0.0.49 validates exactly like v0.0.48. **v0.0.50 will reject some input that is accepted today**:
+
+- **Strict forms**: with `Setting{Strict: true}`, undeclared keys in a form body (including file parts) are rejected, as with JSON. URL query keys are not. Declare extra keys you expect, e.g. `Any().Nullable()` for a CSRF token.
+- **`Email()`**: clearly broken addresses such as `@b.c`, `a b@c.d`, or `a@b..c` are rejected.
+- **`List(Any())`**: the value must be a list, and container `WithMin`/`WithMax` and `ListRules.Unique` apply. Elements stay completely free, including `null`.
+- **`LoadJsonHttp` / `ValidateJSON`**: anything but whitespace after the first JSON value returns `ErrInvalidJsonFormat`.
+
+To stay on the current behavior, pin the version in `go.mod`:
+
+```
+require github.com/Rhyanz46/go-map-validator v0.0.49
+```
+
+`go get -u` would move past this pin. See [CHANGELOG.md](CHANGELOG.md) for details and how to update other dependencies without moving it.
+
 ## Install
 
 ```bash
@@ -319,7 +336,7 @@ rules := map_validator.BuildRoles().
     Done()
 ```
 
-Dependency fields don't need their own `Rules` entry — the conditional check runs against the payload itself, so an undeclared dependency still triggers the requirement when it is absent (`RequiredWithout`) or filled (`RequiredIf`).
+Dependency fields don't need their own `Rules` entry — the conditional check runs against the payload itself, so an undeclared dependency still triggers the requirement when it is absent (`RequiredWithout`) or filled (`RequiredIf`). The exception is `LoadFormHttp`, which only reads declared keys: give the dependency its own rule there, e.g. `Any().Nullable()`.
 
 ## Custom Messages
 

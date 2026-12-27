@@ -50,6 +50,10 @@ go vet ./...        # static checks
 go test -race ./... # race detector
 ```
 
+Pull requests to `main` and `dev` also run `go build`, `go vet`, and
+`go test -race` in CI with Go 1.20 (`.github/workflows/test.yml`), the minimum
+version the library supports.
+
 ### Docs to keep in sync
 
 When the public API or behavior changes, update:
