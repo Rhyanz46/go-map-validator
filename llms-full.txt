@@ -166,7 +166,7 @@ func (r Rules) WithRequiredWithout(fields ...string) Rules // required when thes
 
 ### `.Check(f)`
 
-- Runs after all other rules of the field pass and before manipulators. The error is returned verbatim with code `custom`. Several checks run in order until one fails.
+- Runs after the type, format and limit rules of the field pass, and before manipulators (also those of list items) and `UniqueFrom`. Must not modify the value. The error is returned verbatim with code `custom`. Several checks run in order until one fails.
 - `value` has the Go type of the rule for every source: `string`; `int` for `Int()`/`IntEnum()`; `int64` for `Int64()`; `float64`; `bool`; `uuid.UUID`; `time.Time`; `FileRequest`; `map[string]interface{}` for `NestedObject`; `[]interface{}` for lists. `Any()` passes the value unchanged (a JSON number is `float64`, or `int64` beyond 2^53).
 - Not called for a missing or null value. Values inside a map or list can be `nil`; test before a type assertion.
 - `List(elem.Check(f))` runs per element, `List(elem).Check(f)` once for the list. `NestedObject(w).Check(f)` can compare fields; it runs only when all of them are valid.
@@ -377,7 +377,7 @@ SetRule("settings", map_validator.Any().Nullable())   // optional, any value
 - Supported: primitive rules (`Str`, `Int`, `Int64`, `Float64`, `Bool`, `Email`, `UUID`, `IPv4`, `Date`, `DateTime`, `UnixTime`, `StrEnum`, `IntEnum`, `.Regex()`) and file upload fields (`FileRequest`).
 - Numeric and boolean strings are automatically normalized and coerced.
 - **Compound structures** (`Object`, `ListObject`, `List`, `AnonymousObject`) have no standard flat form representation and will fail early with `ErrUnsupportType`. Use JSON endpoints for nested payloads.
-- **File limits**: `File().WithMaxFileSize(5<<20).WithFileTypes("image/png", "image/jpeg")`. Size and type come from the content, not from the client's file name or `Content-Type`. Only types known to `http.DetectContentType` are accepted (`.docx` is `application/zip`, SVG is `text/xml` or `text/plain`); others are an `invalid_rule` error. The file is already received at that point, so also set `r.Body = http.MaxBytesReader(w, r.Body, limit)`. `.WithMax` does not limit files.
+- **File limits**: `File().WithMaxFileSize(5<<20).WithFileTypes("image/png", "image/jpeg")`. Size and type come from the content, not from the client's file name or `Content-Type`. Only types known to `http.DetectContentType` are accepted (`.docx` is `application/zip`, SVG is `text/xml` or `text/plain`); others are an `invalid_rule` error. The file is already received at that point, so also set `r.Body = http.MaxBytesReader(w, r.Body, limit)`; `LoadFormHttp` returns `*http.MaxBytesError` when the body is larger. `.WithMax` does not limit files.
 - **Strict mode** (since v0.0.50): with `Setting{Strict: true}`, undeclared keys in the request body — urlencoded values, multipart values, and file parts, even when empty — are rejected with `'<key>' is not allowed key`. URL query keys such as `utm_source` are ignored. Without `Strict`, undeclared keys are silently dropped.
 - A declared key is read from the URL query only when the form body lacks it.
 - When generating strict form rules, declare everything the form sends, including CSRF tokens, named submit buttons, and optional file inputs:

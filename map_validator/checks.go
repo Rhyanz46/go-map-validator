@@ -18,100 +18,95 @@ func (state *Rules) hasFields() bool {
 	return state.Object != nil || state.ListObject != nil
 }
 
-// runChecks runs the checks of a rule on a validated value.
-func runChecks(value interface{}, rule Rules, checks []CheckFunc, field string) error {
-	if len(checks) == 0 || value == nil {
-		return nil
-	}
-	for _, check := range checks {
-		if check == nil {
-			return buildErrorMessage(CodeInvalidRule, field, "has an invalid rule: Check needs a function")
-		}
-		// Every check gets its own copy of objects and lists
-		input, err := checkInput(value, rule, field)
-		if err != nil {
-			return err
-		}
-		if err = runCheck(check, input); err != nil {
-			if CodeOf(err) == "" {
-				err = withCode(CodeCustom, err)
-			}
-			return err
-		}
-	}
-	return nil
+// checkInput is what a check receives: a copy of the validated value, converted
+// to the Go types its rules promise. Objects and lists are built from the inputs
+// of the values inside them, so nested rules convert every value only once.
+type checkInput struct {
+	value interface{}
+	files []FileRequest // every file in value
 }
 
-// runCheck calls a check. A check that reads a file must not leave the read
-// position at the end: the app would then save an empty file.
-func runCheck(check CheckFunc, input interface{}) error {
-	file, ok := input.(FileRequest)
-	if !ok || file.File == nil {
-		return check(input)
-	}
-	position, err := file.File.Seek(0, io.SeekCurrent)
-	if err != nil {
-		return withCode(CodeInvalidFile, err)
-	}
-	if err = check(input); err != nil {
-		return err
-	}
-	if _, err = file.File.Seek(position, io.SeekStart); err != nil {
-		return withCode(CodeInvalidFile, err)
-	}
-	return nil
-}
-
-// checkInput converts a validated value to the Go type its rule promises. The
-// type of the original depends on the source: a JSON number is a float64 even
-// for Int(). Objects and lists are copied, with their fields and items converted.
-func checkInput(value interface{}, rule Rules, field string) (interface{}, error) {
+// newCheckInput converts a value whose rule has no fields. The type of the
+// original depends on the source: a JSON number is a float64 even for Int().
+// It returns nil when there is nothing to check: the value is null, or
+// onItemError took the errors of the list elements.
+func newCheckInput(value interface{}, rule Rules, field string, onItemError itemErrorFunc) (*checkInput, error) {
 	if value == nil {
 		return nil, nil
 	}
-	fields := rule.ListObject
-	if fields == nil && rule.List != nil {
-		fields = rule.Object
+	in := &checkInput{}
+	if rule.List == nil {
+		converted, err := in.convert(value, rule, field)
+		if err != nil {
+			return nil, err
+		}
+		in.value = converted
+		return in, nil
 	}
-	isList := rule.List != nil || rule.ListObject != nil
-	switch {
-	case isList:
-		items, ok := toInterfaceSlice(value)
-		if !ok {
-			return value, nil
-		}
-		out := make([]interface{}, len(items))
-		itemRule := rule
-		itemRule.List, itemRule.ListObject, itemRule.Object = nil, nil, fields
-		for i, item := range items {
-			var err error
-			if out[i], err = checkInput(item, itemRule, field); err != nil {
-				return nil, err
+
+	items, ok := toInterfaceSlice(value)
+	if !ok {
+		in.value = value
+		return in, nil
+	}
+	itemRule := rule
+	itemRule.List = nil
+	out := make([]interface{}, len(items))
+	valid := true
+	for i, item := range items {
+		converted, err := in.convert(item, itemRule, field)
+		if err != nil {
+			valid = false
+			if onItemError != nil {
+				err = onItemError(i, err)
 			}
-		}
-		return out, nil
-	case rule.Any:
-		return value, nil
-	case rule.Object != nil:
-		data, ok := value.(map[string]interface{})
-		if !ok {
-			return value, nil
-		}
-		rules := rule.Object.getRules()
-		out := make(map[string]interface{}, len(data))
-		for _, key := range sortedDataKeys(data) {
-			item, err := checkInput(data[key], rules[key], key)
 			if err != nil {
 				return nil, err
 			}
-			out[key] = item
+			continue
 		}
-		return out, nil
+		out[i] = converted
+	}
+	if !valid {
+		return nil, nil
+	}
+	in.value = out
+	return in, nil
+}
+
+// objectCheckInput builds the input of an object from the fields in its chain.
+func objectCheckInput(node *chainState) *checkInput {
+	in := &checkInput{}
+	fields := make(map[string]interface{}, len(node.children))
+	for _, child := range node.children {
+		fields[child.key] = in.include(child.input)
+	}
+	in.value = fields
+	return in
+}
+
+// include returns the value of an input that becomes a part of this one.
+func (in *checkInput) include(part *checkInput) interface{} {
+	if part == nil {
+		return nil
+	}
+	in.files = append(in.files, part.files...)
+	return part.value
+}
+
+// convert converts one value that is not a list.
+func (in *checkInput) convert(value interface{}, rule Rules, field string) (interface{}, error) {
+	switch {
+	case value == nil:
+		return nil, nil
+	case rule.Any, rule.AnonymousObject:
+		return in.copyFree(value), nil
 	case rule.File:
 		file, ok := asFileRequest(value)
 		if !ok {
-			return nil, buildErrorMessage(CodeInvalidFile, field, "is not valid file")
+			return nil, invalidFileError(value, rule, field)
 		}
+		in.files = append(in.files, file)
 		return file, nil
 	case rule.UUID && !rule.UUIDToString:
 		if text, ok := asString(value); ok {
@@ -130,9 +125,97 @@ func checkInput(value interface{}, rule Rules, field string) (interface{}, error
 	}
 	converted, ok := toKind(value, kind)
 	if !ok {
+		if rule.CustomMsg.OnTypeNotMatch != nil {
+			actual := reflect.TypeOf(value).Kind()
+			return nil, buildMessage(CodeInvalidType, *rule.CustomMsg.OnTypeNotMatch, MessageMeta{
+				Field:        &field,
+				ExpectedType: &kind,
+				ActualType:   &actual,
+			})
+		}
 		return nil, buildErrorMessage(CodeInvalidType, field, "should be '"+kind.String()+"'")
 	}
 	return converted, nil
+}
+
+// copyFree copies the maps and slices that JSON decodes to. Other values without
+// a rule are passed on as they are.
+func (in *checkInput) copyFree(value interface{}) interface{} {
+	switch v := value.(type) {
+	case map[string]interface{}:
+		if v == nil {
+			return v
+		}
+		out := make(map[string]interface{}, len(v))
+		for key, item := range v {
+			out[key] = in.copyFree(item)
+		}
+		return out
+	case []interface{}:
+		if v == nil {
+			return v
+		}
+		out := make([]interface{}, len(v))
+		for i, item := range v {
+			out[i] = in.copyFree(item)
+		}
+		return out
+	}
+	if file, ok := asFileRequest(value); ok {
+		in.files = append(in.files, file)
+	}
+	return value
+}
+
+// checkValue runs the checks of a rule without fields on a validated value.
+func checkValue(value interface{}, rule Rules, checks []CheckFunc, field string, onItemError itemErrorFunc) error {
+	if len(checks) == 0 {
+		return nil
+	}
+	in, err := newCheckInput(value, rule, field, onItemError)
+	if err != nil {
+		return err
+	}
+	return in.run(checks, field)
+}
+
+// run calls the checks until one fails.
+func (in *checkInput) run(checks []CheckFunc, field string) error {
+	if in == nil {
+		return nil
+	}
+	for _, check := range checks {
+		if check == nil {
+			return buildErrorMessage(CodeInvalidRule, field, "has an invalid rule: Check needs a function")
+		}
+		if err := in.call(check); err != nil {
+			if CodeOf(err) == "" {
+				err = withCode(CodeCustom, err)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// call calls one check. A check that reads a file must not leave the read
+// position at the end: the app would then save an empty file.
+func (in *checkInput) call(check CheckFunc) error {
+	positions := make([]int64, len(in.files))
+	for i, file := range in.files {
+		position, err := file.File.Seek(0, io.SeekCurrent)
+		if err != nil {
+			return withCode(CodeInvalidFile, err)
+		}
+		positions[i] = position
+	}
+	err := check(in.value)
+	for i, file := range in.files {
+		if _, seekErr := file.File.Seek(positions[i], io.SeekStart); seekErr != nil && err == nil {
+			err = withCode(CodeInvalidFile, seekErr)
+		}
+	}
+	return err
 }
 
 // kindTypes are the built-in types that checks receive.

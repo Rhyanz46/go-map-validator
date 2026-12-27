@@ -46,7 +46,7 @@ const (
 // error of a manipulator, which RunValidate and ValidateJSON return untouched.
 func CodeOf(err error) ErrorCode {
 	var fieldErr *FieldError
-	if errors.As(err, &fieldErr) {
+	if errors.As(err, &fieldErr) && fieldErr.Code != "" {
 		return fieldErr.Code
 	}
 	var coded *codedError

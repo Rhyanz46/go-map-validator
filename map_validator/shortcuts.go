@@ -160,21 +160,22 @@ func (r Rules) WithFileTypes(types ...string) Rules {
 	return r
 }
 
-// Check adds a rule of your own. It runs after the other rules of the field and
-// before its manipulator. The error it returns is reported as is; use errors.Is
+// Check adds a rule of your own. It runs after the type, format and limit rules
+// of the field, and before all manipulators and UniqueFrom. The error it returns is reported as is; use errors.Is
 // to find it. Several checks run in order until one fails.
 //
 // The value has the Go type of the rule, whatever the source: string for Str,
 // Email, IPv4 and StrEnum, int for Int and IntEnum, int64 for Int64, float64,
 // bool, uuid.UUID for UUID, time.Time for dates, FileRequest for File,
 // map[string]interface{} for NestedObject and []interface{} for lists. Any
-// passes the value unchanged. A check does not run for a missing or null value,
+// keeps the type it has. A check does not run for a missing or null value,
 // but values inside an object or a list can be nil.
 //
 // Checks on NestedObject can compare fields. They run when all fields inside are
 // valid.
 //
-// f must be safe for concurrent use, since rules are shared. Keep it to the
+// f must not modify the value, which is a copy shared with the other checks. It
+// must be safe for concurrent use, since rules are shared. Keep it to the
 // value itself: database lookups belong in the service layer.
 func (r Rules) Check(f CheckFunc) Rules {
 	r.Checks = append(append([]CheckFunc{}, r.Checks...), f)

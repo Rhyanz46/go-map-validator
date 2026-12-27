@@ -13,6 +13,10 @@ and this project adheres to incremental patch versioning (`v0.0.x`).
 - **`File()`**, short for `Rules{File: true}`.
 - **`.WithMaxFileSize(bytes)`** and **`.WithFileTypes("image/png", "image/*")`** limit uploaded files. The size and the type are taken from the content, not from what the client claims. New error codes: `file_too_large` and `file_type_not_allowed`.
 
+### Fixed
+
+- `LoadFormHttp` returns the `*http.MaxBytesError` when the body is larger than your `http.MaxBytesReader` limit. The fields and files after the limit were dropped without an error, so optional ones looked as if they were never sent.
+
 Existing rules behave as before. Only unkeyed struct literals of `Rules` stop compiling, because it has new fields.
 
 ## [v0.0.54] - 2026-12-28

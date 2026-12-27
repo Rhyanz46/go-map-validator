@@ -296,7 +296,7 @@ out[fe.Path] = texts[fe.Code]
 
 ## Custom Checks
 
-Add a rule of your own with `.Check`. It runs after the other rules of the field pass, and its error is returned as is, with code `custom`:
+Add a rule of your own with `.Check`. It runs after the type, format and limit rules of the field pass, and its error is returned as is, with code `custom`:
 
 ```go
 func evenDigits(v interface{}) error {
@@ -324,11 +324,12 @@ rules := map_validator.BuildRoles().
     Done()
 ```
 
-- The value has the Go type of the rule, whether it came from JSON, a form or a map: `string`, `int` for `Int()` and `IntEnum()`, `int64` for `Int64()`, `float64`, `bool`, `uuid.UUID`, `time.Time` for dates, `FileRequest`, `map[string]interface{}` for objects, `[]interface{}` for lists. `Any()` passes the value unchanged.
+- The value has the Go type of the rule, whether it came from JSON, a form or a map: `string`, `int` for `Int()` and `IntEnum()`, `int64` for `Int64()`, `float64`, `bool`, `uuid.UUID`, `time.Time` for dates, `FileRequest`, `map[string]interface{}` for objects, `[]interface{}` for lists. `Any()` keeps the type it has.
 - A missing or null value is not checked. Inside an object or a list, an optional value can be `nil`, so test for it before a type assertion.
 - `List(elem.Check(f))` checks each element. `List(elem).Check(f)` checks the whole list.
 - A check on an object or a list runs only when everything inside is valid, and sees declared keys only.
-- Several checks run in order until one fails. They all run before manipulators and cannot change the result.
+- Several checks run in order until one fails. They all run before manipulators, also those of the items in a list. `UniqueFrom` compares the final values, so it runs after the checks.
+- Do not modify the value. Checks share a copy, so a change does not reach the result, but later checks see it. Only maps and slices are copied: a pointer inside an `Any()` value from Go code is shared.
 - Rules are shared, so a check must be safe for concurrent use. Keep it to the value itself; database lookups belong in the service layer.
 
 ## File Limits
@@ -350,7 +351,7 @@ func upload(w http.ResponseWriter, r *http.Request) {
 - The size and the type come from the content. The file name and the `Content-Type` sent by the client are ignored.
 - `WithFileTypes` accepts the types that [`http.DetectContentType`](https://pkg.go.dev/net/http#DetectContentType) can detect, and groups such as `image/*`. A type it cannot detect, such as `image/svg+xml` or the Word type, is an `invalid_rule` error. It sees a `.docx` as `application/zip`, an SVG as `text/xml` or `text/plain`, and a HEIC photo as `application/octet-stream`.
 - Only the first 512 bytes are inspected, so the type does not prove that the file is valid or safe.
-- The file has already been received when these rules run. Use `http.MaxBytesReader` as above to stop large requests early.
+- The file has already been received when these rules run. Use `http.MaxBytesReader` as above to stop large requests early. `LoadFormHttp` then returns an `*http.MaxBytesError`, which you can answer with status 413.
 - Only the first file of a key is loaded. `WithMin` and `WithMax` do not limit files.
 - Custom messages: `OnMax` for the size (in bytes) and `OnEnumValueNotMatch` for the type (`${actual_value}` is the detected type, `${enum_values}` the allowed ones).
 
