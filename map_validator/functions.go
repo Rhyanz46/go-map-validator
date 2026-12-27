@@ -373,11 +373,8 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 			}
 		}
 		// Min/Max on a list-of-objects rule constrain the item count
-		if rule.Min != nil && int64(len(manipulated)) < *rule.Min {
-			return nil, buildErrorMessagef(key, "should be or greater than %v", *rule.Min)
-		}
-		if rule.Max != nil && int64(len(manipulated)) > *rule.Max {
-			return nil, buildErrorMessagef(key, "should be or lower than %v", *rule.Max)
+		if err := validateItemCount(int64(len(manipulated)), rule.Min, rule.Max, rule.CustomMsg, key); err != nil {
+			return nil, err
 		}
 		cChain.SetValue(manipulated)
 	}
@@ -913,28 +910,87 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 // validateListContainer checks the constraints that belong to a primitive list
 // itself rather than to its elements: item count and ListRules.Unique.
 func validateListContainer(items []interface{}, validator Rules, field string) error {
-	// list-size Min/Max come from outer rule (container size)
-	listLen := int64(len(items))
-	if validator.Min != nil && listLen < *validator.Min {
-		return buildErrorMessagef(field, "should be or greater than %v", *validator.Min)
+	lr, hasListRules := validator.List.(*rulesWrapper)
+	// List(elem) moves the element's CustomMsg to this rule. When the element has
+	// its own limit, OnMin/OnMax describe that limit, not the item count.
+	countMsg := validator.CustomMsg
+	if hasListRules && lr.ListRules.Min != nil {
+		countMsg.OnMin = nil
 	}
-	if validator.Max != nil && listLen > *validator.Max {
-		return buildErrorMessagef(field, "should be or lower than %v", *validator.Max)
+	if hasListRules && lr.ListRules.Max != nil {
+		countMsg.OnMax = nil
+	}
+	// list-size Min/Max come from outer rule (container size)
+	if err := validateItemCount(int64(len(items)), validator.Min, validator.Max, countMsg, field); err != nil {
+		return err
 	}
 	// enforce element uniqueness when declared via ListRules.Unique
-	if lr, ok := validator.List.(*rulesWrapper); ok && lr.ListRules.Unique {
-		for i := 0; i < len(items); i++ {
-			for j := i + 1; j < len(items); j++ {
-				if reflect.DeepEqual(items[i], items[j]) {
-					if validator.CustomMsg.OnUnique != nil {
-						return buildMessage(*validator.CustomMsg.OnUnique, MessageMeta{Field: &field})
-					}
-					return buildErrorMessage(field, "values must be unique")
-				}
-			}
+	if hasListRules && lr.ListRules.Unique && hasDuplicates(items) {
+		if validator.CustomMsg.OnUnique != nil {
+			return buildMessage(*validator.CustomMsg.OnUnique, MessageMeta{Field: &field})
 		}
+		return buildErrorMessage(field, "values must be unique")
 	}
 	return nil
+}
+
+// validateItemCount checks how many items a list holds.
+func validateItemCount(count int64, min, max *int64, msg CustomMsg, field string) error {
+	if min != nil && count < *min {
+		if msg.OnMin != nil {
+			return buildMessage(*msg.OnMin, MessageMeta{
+				Field:             &field,
+				ExpectedMinLength: min,
+				ActualLength:      anyPtr(count),
+			})
+		}
+		return buildErrorMessagef(field, "should be or greater than %v", *min)
+	}
+	if max != nil && count > *max {
+		if msg.OnMax != nil {
+			return buildMessage(*msg.OnMax, MessageMeta{
+				Field:             &field,
+				ExpectedMaxLength: max,
+				ActualLength:      anyPtr(count),
+			})
+		}
+		return buildErrorMessagef(field, "should be or lower than %v", *max)
+	}
+	return nil
+}
+
+// hasDuplicates reports whether two items are reflect.DeepEqual. Scalars are
+// looked up in a set, because comparing every pair takes minutes on a large
+// list. Only the remaining items (objects, nested lists) are compared in pairs.
+func hasDuplicates(items []interface{}) bool {
+	scalars := make(map[interface{}]struct{}, len(items))
+	var others []interface{}
+	for _, item := range items {
+		if !isScalar(item) {
+			for _, other := range others {
+				if reflect.DeepEqual(item, other) {
+					return true
+				}
+			}
+			others = append(others, item)
+			continue
+		}
+		if _, seen := scalars[item]; seen {
+			return true
+		}
+		scalars[item] = struct{}{}
+	}
+	return false
+}
+
+// isScalar reports whether == on the value means the same as reflect.DeepEqual,
+// which also makes it safe to use as a map key.
+func isScalar(value interface{}) bool {
+	if value == nil {
+		return true
+	}
+	kind := reflect.TypeOf(value).Kind()
+	return kind == reflect.String || kind == reflect.Bool || isIntegerFamily(kind)
 }
 
 // validateEnumValue checks `data` against the rule's Enum configuration.
@@ -1163,18 +1219,35 @@ func checkStrictKeys(wrapper RulesWrapper, data map[string]interface{}) error {
 	return nil
 }
 
+// parseFormBody parses the request body once, before any value is read.
+// FormValue skips multipart parsing when ParseForm already ran (e.g. in a
+// middleware). The error is ignored just as FormValue does: a body that is not
+// multipart is expected here.
+func parseFormBody(r *http.Request) {
+	if r.MultipartForm == nil {
+		_ = r.ParseMultipartForm(formMaxMemory)
+	}
+}
+
+// formValue is r.FormValue, except that a multipart body value wins over a URL
+// query value with the same key, as net/http already does for urlencoded bodies.
+// net/http puts the query values first in r.Form, so extra entries there mean
+// the query has the key too. If r.Form was rewritten, that value is kept.
+func formValue(r *http.Request, key string) string {
+	if r.MultipartForm != nil {
+		if body := r.MultipartForm.Value[key]; len(body) > 0 && len(r.Form[key]) > len(body) {
+			return body[0]
+		}
+	}
+	return r.FormValue(key)
+}
+
 // addUndeclaredFormKeys copies request-body keys without a matching rule into
 // mapData so checkStrictKeys rejects them the same way it does for JSON. URL
 // query keys are left out on purpose: tracking parameters are not payload.
 // Undeclared files are never opened, so they are exposed as the raw
 // *multipart.FileHeader: a FileRequest always carries an open File.
 func addUndeclaredFormKeys(r *http.Request, rules map[string]Rules, mapData map[string]interface{}) {
-	if r.MultipartForm == nil {
-		// FormValue skips multipart parsing when ParseForm already ran (e.g. in
-		// a middleware). The error is ignored just as FormValue does: a body
-		// that is not multipart is expected here.
-		_ = r.ParseMultipartForm(formMaxMemory)
-	}
 	add := func(key string, value interface{}) {
 		if _, declared := rules[key]; !declared {
 			mapData[key] = value

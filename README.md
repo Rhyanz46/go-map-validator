@@ -11,12 +11,13 @@ Examples: see the test suite: https://github.com/Rhyanz46/go-map-validator/tree/
 
 ## What's new in v0.0.50
 
-**Breaking: v0.0.50 rejects some input that v0.0.49 accepts.** No exported API changes, so your code still compiles, but check these four points before upgrading:
+**Breaking: v0.0.50 rejects some input that v0.0.49 accepts.** No exported API changes, so your code still compiles, but check these five points before upgrading:
 
 - **Strict forms**: with `Setting{Strict: true}`, `LoadFormHttp` now rejects undeclared keys in the request body, including file parts, as with JSON. Declare every extra key your form sends, such as CSRF tokens and named submit buttons: `SetRule("csrf_token", map_validator.Any().Nullable())`. URL query keys are not rejected. See [Strict Mode](#strict-mode).
 - **`Email()`**: clearly broken addresses such as `@b.c`, `a b@c.d`, or `a@b..c` are rejected. Surrounding spaces still pass, so trimming with a manipulator keeps working.
 - **`List(Any())`**: the value must be a list, and container `WithMin`/`WithMax` and `ListRules.Unique` apply. Elements stay completely free, including `null`.
 - **`LoadJsonHttp` / `ValidateJSON`**: anything but whitespace after the first JSON value returns `ErrInvalidJsonFormat`.
+- **Multipart forms**: if a key is in both the URL and the body, the body value now wins, as with urlencoded forms.
 
 [CHANGELOG.md](CHANGELOG.md) has a migration guide with before/after examples. To postpone the upgrade, pin the version in `go.mod`:
 
@@ -170,7 +171,7 @@ _ = extra.Bind(&dto)
 
 Note: JSON numbers decode as `float64` within float64's exact range; integer literals beyond 2^53 are preserved as `int64` end-to-end, so large IDs never lose precision. Integer rules accept whole numbers from JSON and reject fractional values (`2.5` fails an `Int()` rule).
 
-The body must hold exactly one JSON value. Anything but whitespace after it returns `ErrInvalidJsonFormat`. An empty body or a literal `null` counts as an empty payload.
+The body must hold exactly one JSON value. Anything but whitespace after it returns `ErrInvalidJsonFormat`. An empty body or a literal `null` counts as an empty payload. The body is read to the end, so set `ReadTimeout` on your server and limit the size with `http.MaxBytesReader`.
 
 ## One-liner for JSON handlers
 
@@ -300,7 +301,7 @@ SetRule("emails", map_validator.List(map_validator.Email()))               // va
 SetRule("scores", map_validator.List(map_validator.Int().Between(0,100)).WithMax(10)) // up to 10 ints, 0..100 each
 ```
 
-`List(...)` accepts `Str()`, `Int()`, `Int64()`, `Float64()`, `Bool()`, `Email()`, `UUID()`, `IPv4()`, `StrEnum(...)`, `IntEnum(...)`, and `Any()` as element rules. Element regex (`Str().Regex(p)`) and custom messages (`.WithMsg(CustomMsg{OnMax:...})`) also work — the message receives `${field}`, `${actual_length}`, `${expected_max_length}` for the failing element.
+`List(...)` accepts `Str()`, `Int()`, `Int64()`, `Float64()`, `Bool()`, `Email()`, `UUID()`, `IPv4()`, `StrEnum(...)`, `IntEnum(...)`, and `Any()` as element rules. Element regex (`Str().Regex(p)`) and custom messages (`.WithMsg(CustomMsg{OnMax:...})`) also work — the message receives `${field}`, `${actual_length}`, `${expected_max_length}` for the failing element. If the element has no limit of its own, `OnMin`/`OnMax` describe the item count instead.
 
 ### `Any()` — passthrough escape hatch
 
@@ -457,7 +458,7 @@ Use-cases:
 
 Set `Setting{Strict:true}` in a rules group to reject any unknown keys at that object level. Apply again for nested rules where needed.
 
-This covers `Load`, `LoadJsonHttp`, and, since v0.0.50, `LoadFormHttp`. For forms, every undeclared key in the request body is rejected: urlencoded values, multipart values, and file parts, even when empty. URL query keys such as `utm_source` are ignored. Declare the extra keys your form sends:
+This covers `Load`, `LoadJsonHttp`, and, since v0.0.50, `LoadFormHttp`. For forms, every undeclared key in the request body is rejected: urlencoded values, multipart values, and file parts, even when empty. URL query keys such as `utm_source` are ignored unless a rule declares them; a declared key is read from the URL only when the body lacks it. Declare the extra keys your form sends:
 
 ```go
 rules := map_validator.BuildRoles().

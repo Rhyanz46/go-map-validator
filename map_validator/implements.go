@@ -156,6 +156,7 @@ func (state *dataState) LoadFormHttp(r *http.Request) (*finalOperation, error) {
 			return nil, err
 		}
 	}
+	parseFormBody(r)
 	mapData := map[string]interface{}{}
 	for key, rule := range state.rules.getRules() {
 		if rule.File {
@@ -179,7 +180,7 @@ func (state *dataState) LoadFormHttp(r *http.Request) (*finalOperation, error) {
 		if !isFlagBasedRule && rule.Type != reflect.String && rule.Type != reflect.Bool && !isIntegerFamily(rule.Type) {
 			return nil, ErrUnsupportType
 		}
-		value := r.FormValue(key)
+		value := formValue(r, key)
 		if value == "" {
 			mapData[key] = nil
 		} else {

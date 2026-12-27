@@ -3,13 +3,16 @@ package test
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
+	"math"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	mv "github.com/Rhyanz46/go-map-validator/map_validator"
 )
@@ -486,5 +489,162 @@ func TestV0050_JSONWithoutTrailingDataUnchanged(t *testing.T) {
 		if _, err := v50RunJSON(body, v50NameRules(false)); !errors.Is(err, mv.ErrInvalidJsonFormat) {
 			t.Errorf("body %q: want ErrInvalidJsonFormat, got %v", body, err)
 		}
+	}
+}
+
+// =====================================================================
+// 5. Form body wins over the URL query
+// =====================================================================
+
+func TestV0050_FormBodyWinsOverQuery(t *testing.T) {
+	rules := func(strict bool) mv.RulesWrapper {
+		return mv.BuildRoles().
+			SetRule("role", mv.StrEnum("admin", "guest").Nullable()).
+			SetSetting(mv.Setting{Strict: strict})
+	}
+	const target = "/?role=admin"
+	for _, tc := range []struct {
+		name string
+		req  func() *http.Request
+		want interface{}
+	}{
+		{"multipart", func() *http.Request {
+			return v50Multipart(t, target, map[string]string{"role": "guest"}, nil)
+		}, "guest"},
+		{"multipart after ParseForm", func() *http.Request {
+			req := v50Multipart(t, target, map[string]string{"role": "guest"}, nil)
+			_ = req.ParseForm()
+			return req
+		}, "guest"},
+		{"multipart empty value", func() *http.Request {
+			return v50Multipart(t, target, map[string]string{"role": ""}, nil)
+		}, nil},
+		{"multipart without the key", func() *http.Request {
+			return v50Multipart(t, target, map[string]string{}, nil)
+		}, "admin"},
+		{"urlencoded", func() *http.Request {
+			return v50Urlencoded(http.MethodPost, target, "role=guest")
+		}, "guest"},
+		{"urlencoded without the key", func() *http.Request {
+			return v50Urlencoded(http.MethodPost, target, "")
+		}, "admin"},
+		{"GET query", func() *http.Request {
+			return httptest.NewRequest(http.MethodGet, target, nil)
+		}, "admin"},
+		{"value rewritten in r.Form", func() *http.Request {
+			req := v50Multipart(t, target, map[string]string{"role": "guest"}, nil)
+			_ = req.ParseMultipartForm(1 << 20)
+			req.Form.Set("role", "admin")
+			return req
+		}, "admin"},
+	} {
+		for _, strict := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/strict=%v", tc.name, strict), func(t *testing.T) {
+				extra, err := v50RunForm(tc.req(), rules(strict))
+				v50WantOK(t, err)
+				if got := extra.GetData()["role"]; got != tc.want {
+					t.Errorf("want role %v, got %v", tc.want, got)
+				}
+			})
+		}
+	}
+}
+
+// =====================================================================
+// List item count messages and uniqueness cost
+// =====================================================================
+
+func TestV0050_ListCount_CustomMessage(t *testing.T) {
+	msg := mv.CustomMsg{
+		OnMin: mv.SetMessage("${field}: ${actual_length} of at least ${expected_min_length}"),
+		OnMax: mv.SetMessage("${field}: ${actual_length} of at most ${expected_max_length}"),
+	}
+	item := mv.BuildRoles().SetRule("a", mv.Int())
+	for name, tc := range map[string]struct {
+		rule mv.Rules
+		item string
+	}{
+		"any":          {mv.List(mv.Any()), `1`},
+		"str":          {mv.List(mv.Str()), `"x"`},
+		"nestedObject": {mv.List(mv.NestedObject(item)), `{"a":1}`},
+		"listOfObject": {mv.ListOfObject(item), `{"a":1}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rules := v50ItemsRules(tc.rule.Between(2, 3).WithMsg(msg))
+			_, err := v50RunJSON(`{"items":[`+tc.item+`]}`, rules)
+			v50WantErr(t, err, "items: 1 of at least 2")
+			_, err = v50RunJSON(`{"items":[`+strings.Repeat(tc.item+",", 3)+tc.item+`]}`, rules)
+			v50WantErr(t, err, "items: 4 of at most 3")
+		})
+	}
+}
+
+// OnMax belongs to the element when the element has its own limit, so it must
+// not describe a wrong item count.
+func TestV0050_ListCount_ElementMessageNotReused(t *testing.T) {
+	elem := mv.Str().WithMax(3).WithMsg(mv.CustomMsg{OnMax: mv.SetMessage("tag too long")})
+	rules := v50ItemsRules(mv.List(elem).WithMax(2))
+	_, err := v50RunJSON(`{"items":["abcd"]}`, rules)
+	v50WantErr(t, err, "tag too long")
+	_, err = v50RunJSON(`{"items":["a","b","c"]}`, rules)
+	v50WantErr(t, err, "the field 'items' should be or lower than 2")
+}
+
+func v50UniqueRule() mv.Rules {
+	return mv.Rules{Any: true, List: mv.BuildListRoles().SetListRule(mv.ListRules{Unique: true})}
+}
+
+func TestV0050_ListUnique_Equality(t *testing.T) {
+	type named string
+	nan := math.NaN()
+	for name, tc := range map[string]struct {
+		items []interface{}
+		dup   bool
+	}{
+		"scalars apart":        {[]interface{}{"a", "b", "a"}, true},
+		"objects apart":        {[]interface{}{map[string]interface{}{"a": 1}, "x", map[string]interface{}{"a": 1}}, true},
+		"slices":               {[]interface{}{[]interface{}{1}, []interface{}{1}}, true},
+		"nulls":                {[]interface{}{nil, 1, nil}, true},
+		"signed zero":          {[]interface{}{0.0, math.Copysign(0, -1)}, true},
+		"distinct objects":     {[]interface{}{map[string]interface{}{"a": 1}, map[string]interface{}{"a": 2}}, false},
+		"different types":      {[]interface{}{1, int64(1), 1.0, "1", named("1"), true, nil}, false},
+		"NaN is never equal":   {[]interface{}{nan, nan}, false},
+		"scalar and container": {[]interface{}{"a", []interface{}{"a"}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			op, err := mv.NewValidateBuilder().SetRules(v50ItemsRules(v50UniqueRule())).
+				Load(map[string]interface{}{"items": tc.items})
+			v50WantOK(t, err)
+			_, err = op.RunValidate()
+			if tc.dup {
+				v50WantErr(t, err, "the field 'items' values must be unique")
+			} else {
+				v50WantOK(t, err)
+			}
+		})
+	}
+}
+
+// Comparing every pair took about a minute at this size; the deadline is
+// generous so slow CI machines do not fail it.
+func TestV0050_ListUnique_LargeScalarList(t *testing.T) {
+	items := make([]interface{}, 100_000)
+	for i := range items {
+		items[i] = float64(i)
+	}
+	done := make(chan error, 1)
+	go func() {
+		op, err := mv.NewValidateBuilder().SetRules(v50ItemsRules(v50UniqueRule())).
+			Load(map[string]interface{}{"items": items})
+		if err == nil {
+			_, err = op.RunValidate()
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		v50WantOK(t, err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("uniqueness check is still running after 10s")
 	}
 }

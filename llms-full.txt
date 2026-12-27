@@ -154,7 +154,7 @@ Example: rule `Int()` accepts JSON `"port": 80` (float64 under the hood) as vali
 - Numbers: numeric comparison.
 - Slices (list types): element count.
 - For list element-level Min/Max (per-item), use `BuildListRoles().SetListRule(ListRules{Min, Max, ...})`.
-- `ListRules{Unique: true}` rejects duplicate elements in a primitive list (compared with `reflect.DeepEqual`; honors `CustomMsg.OnUnique`).
+- `ListRules{Unique: true}` rejects duplicate elements in a primitive list (compared with `reflect.DeepEqual`; honors `CustomMsg.OnUnique`). Objects and nested lists are compared pair by pair, so set `WithMax` on lists that accept them.
 
 ### Unique
 
@@ -220,7 +220,7 @@ SetRule("slugs",  map_validator.List(map_validator.Str().Regex("^[a-z]+$")))    
 Rules:
 - Element constraints (`Min`, `Max`, `Regex`, `Enum`, `UUID`, `Email`, `IPv4`) belong to the inner rule.
 - Container size constraints chain after `List(...)` via `.WithMin` / `.WithMax` / `.Between`.
-- `CustomMsg` on the inner rule (e.g. `Str().WithMax(3).WithMsg(CustomMsg{OnMax: ...})`) propagates to element-level errors with `${actual_length}` / `${expected_max_length}`.
+- `CustomMsg` on the inner rule (e.g. `Str().WithMax(3).WithMsg(CustomMsg{OnMax: ...})`) propagates to element-level errors with `${actual_length}` / `${expected_max_length}`. If the element has no limit of its own, `OnMin`/`OnMax` describe the item count instead.
 - `List(Any())` requires a list but leaves elements free (mixed types and `null` pass). Limits chained after `List(...)` and `ListRules{Unique: true}` apply; `Min`/`Max` on the inner `Any()` are ignored.
 - Bind to typed slices: `[]string`, `[]int`, `[]uuid.UUID`, `[]float64` all work — JSON unmarshal handles type conversion via TextUnmarshaler.
 
@@ -256,6 +256,7 @@ SetRule("settings", map_validator.Any().Nullable())   // optional, any value
 - Numeric and boolean strings are automatically normalized and coerced.
 - **Compound structures** (`Object`, `ListObject`, `List`, `AnonymousObject`) have no standard flat form representation and will fail early with `ErrUnsupportType`. Use JSON endpoints for nested payloads.
 - **Strict mode** (since v0.0.50): with `Setting{Strict: true}`, undeclared keys in the request body — urlencoded values, multipart values, and file parts, even when empty — are rejected with `'<key>' is not allowed key`. URL query keys such as `utm_source` are ignored. Without `Strict`, undeclared keys are silently dropped.
+- A declared key is read from the URL query only when the form body lacks it.
 - When generating strict form rules, declare everything the form sends, including CSRF tokens, named submit buttons, and optional file inputs:
 
 ```go
@@ -594,6 +595,7 @@ Breaking: rejects some input that v0.0.49 accepts. No exported API changes.
 - `Email()` rejects clearly broken addresses (`@b.c`, `a b@c.d`, `a@b..c`).
 - `List(Any())` requires a list; container `WithMin`/`WithMax` and `ListRules.Unique` apply. Elements stay free.
 - `LoadJsonHttp` / `ValidateJSON` return `ErrInvalidJsonFormat` for trailing data after the first JSON value.
+- `LoadFormHttp`: a multipart body value wins over a URL query value with the same key.
 
 See CHANGELOG.md for the migration guide.
 

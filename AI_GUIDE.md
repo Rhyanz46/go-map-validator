@@ -1385,7 +1385,7 @@ OnMax: map_validator.SetMessage("Username cannot exceed 20 characters")
 
 Strict mode rejects undeclared keys with `'<key>' is not allowed key`. It applies to `Load`, `LoadJsonHttp`, and (since v0.0.50) `LoadFormHttp`.
 
-For forms, every undeclared key in the request body is rejected, including file parts and empty values. URL query keys such as `utm_source` are ignored. When generating strict form rules, declare everything the form sends:
+For forms, every undeclared key in the request body is rejected, including file parts and empty values. URL query keys such as `utm_source` are ignored unless a rule declares them; a declared key is read from the URL only when the body lacks it. When generating strict form rules, declare everything the form sends:
 
 ```go
 rules := map_validator.BuildRoles().

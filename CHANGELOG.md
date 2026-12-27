@@ -8,8 +8,9 @@ and this project adheres to incremental patch versioning (`v0.0.x`).
 ## [v0.0.50]
 
 **BREAKING: v0.0.50 rejects some input that v0.0.49 accepts.** Validation results
-change in four places: strict forms, `Email()`, `List(Any())`, and trailing data
-in JSON bodies. No exported API is removed or changes signature, so your code
+change in five places: strict forms, `Email()`, `List(Any())`, trailing data in
+JSON bodies, and multipart fields that are also in the URL. The last one was
+found after the v0.0.49 notice and is not listed there. No exported API is removed or changes signature, so your code
 still compiles and the differences only show at runtime. Read the migration
 guide before upgrading.
 
@@ -143,17 +144,41 @@ for {
 
 The body is now read to the end. A read error after a complete value, such as an `http.MaxBytesReader` limit exceeded by trailing whitespace, is still ignored.
 
+Because of this, the handler now waits until the client finishes sending the body. A client that sends a complete value but keeps the request open gets no result until it closes the body. Incomplete JSON already waited like this. Set `ReadTimeout` on your `http.Server` and limit the body with `http.MaxBytesReader`.
+
+#### 5. Multipart body values win over URL query values
+
+**Affects you if** you use `LoadFormHttp` with multipart forms and the same key can appear in both the URL and the body.
+
+The query value used to win, so anyone who could shape the URL could override what the form sent. Urlencoded forms already preferred the body, and multipart forms now do the same, with or without `Strict`.
+
+| Request | Before | After |
+|---|---|---|
+| `POST /?role=admin`, multipart body `role=guest` | `admin` | `guest` |
+| `POST /?role=admin`, multipart body `role=` (empty) | `admin` | treated as missing |
+| `POST /?role=admin`, body without `role` | `admin` | `admin` |
+| `POST /?role=admin`, urlencoded body `role=guest` | `guest` | `guest` |
+
+A declared key that is missing from the body is still read from the URL. If you relied on the URL overriding the form, read it yourself with `r.URL.Query()`.
+
 ### Changed
 
 - **Strict mode covers form bodies.** `LoadFormHttp` with `Setting{Strict: true}` leads to rejection of undeclared body keys. Extensions see those keys in `AfterLoad`, as with JSON. An undeclared file appears as a `*multipart.FileHeader` rather than a `FileRequest`, because it is never opened.
 - **`Email()` rejects clearly broken addresses.**
 - **`List(Any())` requires a list** and applies container `WithMin`/`WithMax` and `ListRules.Unique`. Element contents stay free, and the original value is preserved as is.
 - **`LoadJsonHttp` and `ValidateJSON` return `ErrInvalidJsonFormat`** if anything but whitespace follows the first JSON value.
+- **Multipart body values win over URL query values** with the same key in `LoadFormHttp`, as urlencoded bodies already did.
+
+### Fixed
+
+- **Multipart values are read even if `ParseForm` already ran**, for example in a middleware. They used to be reported as missing.
+- **`CustomMsg.OnMin`/`OnMax` apply to the item count of a list.** Lists used to return the built-in message. If the element has its own limit, as in `List(Str().WithMax(3).WithMsg(...))`, the message still describes the element and the item count keeps the built-in message.
+- **`ListRules.Unique` is fast on large lists** of strings, numbers, and booleans. A list of 100,000 numbers used to take over a minute. Objects and nested lists are still compared pair by pair, so set `WithMax` on lists that accept them.
 
 ### Internal
 
 - Item-count and uniqueness checks for primitive lists moved into a shared helper, `validateListContainer`.
-- 27 regression tests in `test/breaking_v0050_test.go`.
+- 32 regression tests in `test/breaking_v0050_test.go`.
 
 ## [v0.0.49]
 
