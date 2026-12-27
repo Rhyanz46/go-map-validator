@@ -1,17 +1,21 @@
 package map_validator
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"net"
+	"net/http"
 	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -21,13 +25,29 @@ func isEqualString(current, allowedField string) bool {
 	return current == allowedField
 }
 
+// isEmail rejects only clearly broken addresses; it is deliberately not an RFC
+// validator, so plus tags, unicode and subdomains all pass. Surrounding
+// whitespace passes too: manipulators run after validation, so rejecting it here
+// would break rules that trim the address with a manipulator.
 func isEmail(email string) bool {
-	ok := strings.Contains(email, "@")
-	if !ok {
+	email = strings.TrimSpace(email)
+	if strings.IndexFunc(email, unicode.IsSpace) >= 0 {
 		return false
 	}
-	ok = strings.Contains(strings.Split(email, "@")[1], ".")
-	return ok
+	parts := strings.Split(email, "@")
+	if len(parts) != 2 || parts[0] == "" {
+		return false
+	}
+	labels := strings.Split(parts[1], ".")
+	if len(labels) < 2 {
+		return false
+	}
+	for _, label := range labels {
+		if label == "" {
+			return false
+		}
+	}
+	return true
 }
 
 func valueInList[T any](listData []T, data T, compare func(T, T) bool) bool {
@@ -353,11 +373,8 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 			}
 		}
 		// Min/Max on a list-of-objects rule constrain the item count
-		if rule.Min != nil && int64(len(manipulated)) < *rule.Min {
-			return nil, buildErrorMessagef(key, "should be or greater than %v", *rule.Min)
-		}
-		if rule.Max != nil && int64(len(manipulated)) > *rule.Max {
-			return nil, buildErrorMessagef(key, "should be or lower than %v", *rule.Max)
+		if err := validateItemCount(int64(len(manipulated)), rule.Min, rule.Max, rule.CustomMsg, key); err != nil {
+			return nil, err
 		}
 		cChain.SetValue(manipulated)
 	}
@@ -432,8 +449,9 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 
 	// Any() short-circuit: skip all type/format/range checks. The field is
 	// already known to be present (null check above passed), so we return
-	// the value verbatim for downstream Bind.
-	if validator.Any {
+	// the value verbatim for downstream Bind. List(Any()) is not short-circuited:
+	// its elements are free, but the container itself must still be a list.
+	if validator.Any && validator.List == nil {
 		return data, nil
 	}
 
@@ -518,6 +536,15 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		sliceDataX, ok := toInterfaceSlice(data)
 		if !ok {
 			return nil, buildErrorMessage(field, "is not valid list")
+		}
+
+		// List(Any()): only the container is constrained; elements (including
+		// nulls) stay unchecked and the value is preserved verbatim.
+		if validator.Any {
+			if err := validateListContainer(sliceDataX, validator, field); err != nil {
+				return nil, err
+			}
+			return data, nil
 		}
 
 		// List of objects via Object rules or legacy ListObject
@@ -637,33 +664,8 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 				return nil, err
 			}
 		}
-		// list-size Min/Max come from outer rule (container size)
-		var minPtr, maxPtr *int64
-		if validator.Min != nil {
-			minPtr = validator.Min
-		}
-		if validator.Max != nil {
-			maxPtr = validator.Max
-		}
-		listLen := int64(len(sliceDataX))
-		if minPtr != nil && listLen < *minPtr {
-			return nil, buildErrorMessagef(field, "should be or greater than %v", *minPtr)
-		}
-		if maxPtr != nil && listLen > *maxPtr {
-			return nil, buildErrorMessagef(field, "should be or lower than %v", *maxPtr)
-		}
-		// enforce element uniqueness when declared via ListRules.Unique
-		if lr, ok := validator.List.(*rulesWrapper); ok && lr.ListRules.Unique {
-			for i := 0; i < len(sliceDataX); i++ {
-				for j := i + 1; j < len(sliceDataX); j++ {
-					if reflect.DeepEqual(sliceDataX[i], sliceDataX[j]) {
-						if validator.CustomMsg.OnUnique != nil {
-							return nil, buildMessage(*validator.CustomMsg.OnUnique, MessageMeta{Field: &field})
-						}
-						return nil, buildErrorMessage(field, "values must be unique")
-					}
-				}
-			}
+		if err := validateListContainer(sliceDataX, validator, field); err != nil {
+			return nil, err
 		}
 		return sliceDataX, nil
 	}
@@ -905,6 +907,92 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 	return result, nil
 }
 
+// validateListContainer checks the constraints that belong to a primitive list
+// itself rather than to its elements: item count and ListRules.Unique.
+func validateListContainer(items []interface{}, validator Rules, field string) error {
+	lr, hasListRules := validator.List.(*rulesWrapper)
+	// List(elem) moves the element's CustomMsg to this rule. When the element has
+	// its own limit, OnMin/OnMax describe that limit, not the item count.
+	countMsg := validator.CustomMsg
+	if hasListRules && lr.ListRules.Min != nil {
+		countMsg.OnMin = nil
+	}
+	if hasListRules && lr.ListRules.Max != nil {
+		countMsg.OnMax = nil
+	}
+	// list-size Min/Max come from outer rule (container size)
+	if err := validateItemCount(int64(len(items)), validator.Min, validator.Max, countMsg, field); err != nil {
+		return err
+	}
+	// enforce element uniqueness when declared via ListRules.Unique
+	if hasListRules && lr.ListRules.Unique && hasDuplicates(items) {
+		if validator.CustomMsg.OnUnique != nil {
+			return buildMessage(*validator.CustomMsg.OnUnique, MessageMeta{Field: &field})
+		}
+		return buildErrorMessage(field, "values must be unique")
+	}
+	return nil
+}
+
+// validateItemCount checks how many items a list holds.
+func validateItemCount(count int64, min, max *int64, msg CustomMsg, field string) error {
+	if min != nil && count < *min {
+		if msg.OnMin != nil {
+			return buildMessage(*msg.OnMin, MessageMeta{
+				Field:             &field,
+				ExpectedMinLength: min,
+				ActualLength:      anyPtr(count),
+			})
+		}
+		return buildErrorMessagef(field, "should be or greater than %v", *min)
+	}
+	if max != nil && count > *max {
+		if msg.OnMax != nil {
+			return buildMessage(*msg.OnMax, MessageMeta{
+				Field:             &field,
+				ExpectedMaxLength: max,
+				ActualLength:      anyPtr(count),
+			})
+		}
+		return buildErrorMessagef(field, "should be or lower than %v", *max)
+	}
+	return nil
+}
+
+// hasDuplicates reports whether two items are reflect.DeepEqual. Scalars are
+// looked up in a set, because comparing every pair takes minutes on a large
+// list. Only the remaining items (objects, nested lists) are compared in pairs.
+func hasDuplicates(items []interface{}) bool {
+	scalars := make(map[interface{}]struct{}, len(items))
+	var others []interface{}
+	for _, item := range items {
+		if !isScalar(item) {
+			for _, other := range others {
+				if reflect.DeepEqual(item, other) {
+					return true
+				}
+			}
+			others = append(others, item)
+			continue
+		}
+		if _, seen := scalars[item]; seen {
+			return true
+		}
+		scalars[item] = struct{}{}
+	}
+	return false
+}
+
+// isScalar reports whether == on the value means the same as reflect.DeepEqual,
+// which also makes it safe to use as a map key.
+func isScalar(value interface{}) bool {
+	if value == nil {
+		return true
+	}
+	kind := reflect.TypeOf(value).Kind()
+	return kind == reflect.String || kind == reflect.Bool || isIntegerFamily(kind)
+}
+
 // validateEnumValue checks `data` against the rule's Enum configuration.
 // A misconfigured enum (nil or non-slice Items) is a rule error — it used to
 // silently disable the enum check (or panic on nil Items).
@@ -1098,6 +1186,10 @@ func getAllKeys(data map[string]interface{}) (allKeysInMap []string) {
 // exactly (2^53). Integer values beyond it lose precision through float64.
 const maxExactFloatInt64 = int64(1) << 53
 
+// formMaxMemory is how much of a multipart body is kept in memory while parsing;
+// it matches the limit net/http uses inside FormValue and FormFile.
+const formMaxMemory = 32 << 20
+
 // sortedKeys returns the rule keys in deterministic order so validation — and
 // therefore "the first error" — no longer depends on Go's randomized map
 // iteration.
@@ -1125,6 +1217,75 @@ func checkStrictKeys(wrapper RulesWrapper, data map[string]interface{}) error {
 		}
 	}
 	return nil
+}
+
+// parseFormBody parses the request body once, before any value is read.
+// FormValue skips multipart parsing when ParseForm already ran (e.g. in a
+// middleware). The error is ignored just as FormValue does: a body that is not
+// multipart is expected here.
+func parseFormBody(r *http.Request) {
+	if r.MultipartForm == nil {
+		_ = r.ParseMultipartForm(formMaxMemory)
+	}
+}
+
+// formValue is r.FormValue, except that a multipart body value wins over a URL
+// query value with the same key, as net/http already does for urlencoded bodies.
+// net/http puts the query values first in r.Form, so extra entries there mean
+// the query has the key too. If r.Form was rewritten, that value is kept.
+func formValue(r *http.Request, key string) string {
+	if r.MultipartForm != nil {
+		if body := r.MultipartForm.Value[key]; len(body) > 0 && len(r.Form[key]) > len(body) {
+			return body[0]
+		}
+	}
+	return r.FormValue(key)
+}
+
+// addUndeclaredFormKeys copies request-body keys without a matching rule into
+// mapData so checkStrictKeys rejects them the same way it does for JSON. URL
+// query keys are left out on purpose: tracking parameters are not payload.
+// Undeclared files are never opened, so they are exposed as the raw
+// *multipart.FileHeader: a FileRequest always carries an open File.
+func addUndeclaredFormKeys(r *http.Request, rules map[string]Rules, mapData map[string]interface{}) {
+	add := func(key string, value interface{}) {
+		if _, declared := rules[key]; !declared {
+			mapData[key] = value
+		}
+	}
+	addValues := func(form map[string][]string) {
+		for key, values := range form {
+			if len(values) > 0 {
+				add(key, values[0])
+			}
+		}
+	}
+	if r.MultipartForm != nil {
+		for key, headers := range r.MultipartForm.File {
+			if len(headers) > 0 {
+				add(key, headers[0])
+			}
+		}
+		addValues(r.MultipartForm.Value)
+	}
+	addValues(r.PostForm)
+}
+
+// hasTrailingData reports whether anything but JSON whitespace is left in body.
+// A read error is not trailing data: the value before it was complete.
+func hasTrailingData(body io.Reader) bool {
+	reader := bufio.NewReader(body)
+	for {
+		c, err := reader.ReadByte()
+		if err != nil {
+			return false
+		}
+		switch c {
+		case ' ', '\t', '\r', '\n':
+		default:
+			return true
+		}
+	}
 }
 
 // normalizeJSONNumbers converts json.Number values (produced by decoders with

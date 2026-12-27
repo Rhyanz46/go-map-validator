@@ -5,6 +5,181 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to incremental patch versioning (`v0.0.x`).
 
+## [v0.0.50]
+
+**BREAKING: v0.0.50 rejects some input that v0.0.49 accepts.** Validation results
+change in five places: strict forms, `Email()`, `List(Any())`, trailing data in
+JSON bodies, and multipart fields that are also in the URL. The last one was
+found after the v0.0.49 notice and is not listed there. No exported API is removed or changes signature, so your code
+still compiles and the differences only show at runtime. Read the migration
+guide before upgrading.
+
+### Migration guide
+
+To postpone the upgrade, pin v0.0.49 in `go.mod` (see the notes under
+[v0.0.49](#v0049)). Every code change below also works on v0.0.49, so you can
+deploy it first and upgrade afterwards.
+
+#### 1. Strict forms reject undeclared body keys
+
+**Affects you if** you use `Setting{Strict: true}` (or `MakeStrict()`) with `LoadFormHttp`.
+
+Strict mode used to have no effect on forms. Undeclared keys in the request body (urlencoded values, multipart values, and multipart file parts) are now rejected with the same error as JSON, even when their value is empty. Browsers and frameworks often send keys your rules never mention, so check your forms for:
+
+- CSRF tokens and other hidden fields
+- the `name` of the clicked submit button; `<input type="image" name="go">` sends `go.x` and `go.y`
+- file inputs, which are sent even when no file is selected
+
+```go
+rules := map_validator.BuildRoles().
+    SetRule("name", map_validator.Str().WithMax(100)).
+    SetSetting(map_validator.Setting{Strict: true}).
+    Done()
+// body: name=bob&csrf_token=tok
+// before: accepted, csrf_token silently ignored
+// after:  'csrf_token' is not allowed key
+```
+
+Declare every extra key you expect:
+
+```go
+rules := map_validator.BuildRoles().
+    SetRule("name", map_validator.Str().WithMax(100)).
+    SetRule("csrf_token", map_validator.Any().Nullable()).                    // hidden field
+    SetRule("action", map_validator.StrEnum("save", "publish").Nullable()).   // <button name="action" value="save">
+    SetRule("avatar", map_validator.Rules{File: true, Null: true}).           // optional file input
+    SetSetting(map_validator.Setting{Strict: true}).
+    Done()
+```
+
+Alternatively, remove the `name` attribute from submit buttons you don't read, delete the key in an extension's `AfterLoad` or `BeforeValidation` hook, or drop `Strict` for that form. Declared keys appear in `GetData()`; `Bind()` ignores them unless your struct has a matching field.
+
+What does not change:
+
+- URL query keys such as `utm_source` never cause rejection.
+- Forms without `Strict` behave as before, including the data extensions see.
+
+Strict mode only sees what `net/http` parses. Undeclared keys go unnoticed in urlencoded bodies of methods other than POST, PUT, and PATCH, in malformed pairs (a bad percent-escape or a `;`), and in multipart bodies that fail to parse (e.g. truncated). Those values never reach the validated data.
+
+#### 2. `Email()` rejects clearly broken addresses
+
+**Affects you if** you use `Email()` or `Rules{Email: true}`.
+
+An address now needs exactly one `@`, a non-empty local part, no whitespace inside, and a domain that contains a dot and has no empty label. This is still not RFC validation.
+
+| Input | Before | After |
+|---|---|---|
+| `dev+tag@mail.example.com`, `josé@exämple.com` | accepted | accepted |
+| `@b.c` | accepted | rejected |
+| `a b@c.d` | accepted | rejected |
+| `a@.b`, `a@b.`, `a@b..c` | accepted | rejected |
+| `a@b.c@d` | accepted | rejected |
+| `" a@b.com "` (surrounding spaces) | accepted | accepted |
+
+Surrounding whitespace is ignored by the check but stays in the value, as before. Manipulators run after validation, so a trim manipulator on an `Email()` field keeps working. Without one, trim the value yourself before storing it.
+
+If broken addresses are already stored and must keep working, for example at login, use the old check: ``Str().Regex(`^[^@]*@[^@]*\.`)``. It reports `is not valid regex` instead of `is not valid email`, unless you set `CustomMsg.OnRegexString`.
+
+#### 3. `List(Any())` requires a list
+
+**Affects you if** you use `List(Any())`, or set both `Any` and `List` on a `Rules` literal.
+
+It used to behave exactly like `Any()`: every value passed and constraints on the list were ignored.
+
+| Rule and input | Before | After |
+|---|---|---|
+| `List(Any())` with `"x"` or `{"a":1}` | accepted | `the field 'items' should be 'slice'` |
+| `List(Any()).WithMax(2)` with `[1,2,3]` | accepted | `the field 'items' should be or lower than 2` |
+| `ListRules{Unique: true}` with `[1,1]` | accepted | `the field 'items' values must be unique` |
+| `List(Any()).Default("x")` with the field missing | `"x"` applied | `the field 'items' should be 'slice'` |
+| `List(Any())` with `[1,"a",null,{"k":true}]` | accepted | accepted |
+
+If the field may hold something other than a list, use plain `Any()`, which is unchanged:
+
+```go
+// before
+SetRule("items", map_validator.List(map_validator.Any()))
+
+// after
+SetRule("items", map_validator.Any())
+```
+
+Also check any `.WithMin`/`.WithMax` chained after `List(Any())`, because those limits now apply. `List(Any()).Nullable()` still allows a missing or `null` field. With `Load(map)`, pass a slice: fixed-size arrays and pointers to slices are rejected, as they already are for other lists. `Unique` treats two `null` elements as duplicates.
+
+#### 4. `LoadJsonHttp` rejects data after the JSON value
+
+**Affects you if** clients send more than one JSON value per request, or stray characters after it. This also applies to `ValidateJSON`.
+
+| Body | Before | After |
+|---|---|---|
+| `{"name":"a"}{"name":"b"}` | first value used, rest ignored | `ErrInvalidJsonFormat` |
+| `{"name":"a"} x` | first value used, rest ignored | `ErrInvalidJsonFormat` |
+| `{"name":"a"}` followed by whitespace or newlines | accepted | accepted |
+| empty body, `null` | treated as an empty payload | treated as an empty payload |
+
+Fix the client to send a single value. If an endpoint accepts a stream of values on purpose (such as NDJSON), split it yourself and validate each one:
+
+```go
+// before: only the first value was read
+item, err := map_validator.ValidateJSON[Item](r, rules)
+
+// after
+dec := json.NewDecoder(r.Body)
+for {
+    var raw json.RawMessage
+    if err := dec.Decode(&raw); err == io.EOF {
+        break
+    } else if err != nil {
+        return err
+    }
+    one := r.Clone(r.Context())
+    one.Body = io.NopCloser(bytes.NewReader(raw))
+    item, err := map_validator.ValidateJSON[Item](one, rules)
+    if err != nil {
+        return err
+    }
+    // use item
+}
+```
+
+The body is now read to the end. A read error after a complete value, such as an `http.MaxBytesReader` limit exceeded by trailing whitespace, is still ignored.
+
+Because of this, the handler now waits until the client finishes sending the body. A client that sends a complete value but keeps the request open gets no result until it closes the body. Incomplete JSON already waited like this. Set `ReadTimeout` on your `http.Server` and limit the body with `http.MaxBytesReader`.
+
+#### 5. Multipart body values win over URL query values
+
+**Affects you if** you use `LoadFormHttp` with multipart forms and the same key can appear in both the URL and the body.
+
+The query value used to win, so anyone who could shape the URL could override what the form sent. Urlencoded forms already preferred the body, and multipart forms now do the same, with or without `Strict`.
+
+| Request | Before | After |
+|---|---|---|
+| `POST /?role=admin`, multipart body `role=guest` | `admin` | `guest` |
+| `POST /?role=admin`, multipart body `role=` (empty) | `admin` | treated as missing |
+| `POST /?role=admin`, body without `role` | `admin` | `admin` |
+| `POST /?role=admin`, urlencoded body `role=guest` | `guest` | `guest` |
+
+A declared key that is missing from the body is still read from the URL. If you relied on the URL overriding the form, read it yourself with `r.URL.Query()`.
+
+### Changed
+
+- **Strict mode covers form bodies.** `LoadFormHttp` with `Setting{Strict: true}` leads to rejection of undeclared body keys. Extensions see those keys in `AfterLoad`, as with JSON. An undeclared file appears as a `*multipart.FileHeader` rather than a `FileRequest`, because it is never opened.
+- **`Email()` rejects clearly broken addresses.**
+- **`List(Any())` requires a list** and applies container `WithMin`/`WithMax` and `ListRules.Unique`. Element contents stay free, and the original value is preserved as is.
+- **`LoadJsonHttp` and `ValidateJSON` return `ErrInvalidJsonFormat`** if anything but whitespace follows the first JSON value.
+- **Multipart body values win over URL query values** with the same key in `LoadFormHttp`, as urlencoded bodies already did.
+
+### Fixed
+
+- **Multipart values are read even if `ParseForm` already ran**, for example in a middleware. They used to be reported as missing.
+- **`CustomMsg.OnMin`/`OnMax` apply to the item count of a list.** Lists used to return the built-in message. If the element has its own limit, as in `List(Str().WithMax(3).WithMsg(...))`, the message still describes the element and the item count keeps the built-in message.
+- **`ListRules.Unique` is fast on large lists** of strings, numbers, and booleans. A list of 100,000 numbers used to take over a minute. Objects and nested lists are still compared pair by pair, so set `WithMax` on lists that accept them.
+
+### Internal
+
+- Item-count and uniqueness checks for primitive lists moved into a shared helper, `validateListContainer`.
+- 32 regression tests in `test/breaking_v0050_test.go`.
+
 ## [v0.0.49]
 
 A maintenance release: pull request checks, repository cleanup, and

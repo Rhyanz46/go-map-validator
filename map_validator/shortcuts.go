@@ -52,6 +52,7 @@ func ListOfObject(w RulesWrapper) Rules { return Rules{ListObject: w} }
 //	List(Str()).WithMin(1).WithMax(10) // list has 1..10 string elements
 //	List(UUID())                       // each element is a valid UUID string
 //	List(StrEnum("a", "b", "c"))       // each element ∈ {"a","b","c"}
+//	List(Any())                        // must be a list; elements (even null) are free
 func List(elem Rules) Rules {
 	list := ListRules{}
 	if elem.Min != nil {

@@ -9,22 +9,23 @@ Simple, declarative validation for Go maps and HTTP payloads with nested and lis
 
 Examples: see the test suite: https://github.com/Rhyanz46/go-map-validator/tree/main/test
 
-## Upcoming behavior changes in v0.0.50
+## What's new in v0.0.50
 
-v0.0.49 validates exactly like v0.0.48. **v0.0.50 will reject some input that is accepted today**:
+**Breaking: v0.0.50 rejects some input that v0.0.49 accepts.** No exported API changes, so your code still compiles, but check these five points before upgrading:
 
-- **Strict forms**: with `Setting{Strict: true}`, undeclared keys in a form body (including file parts) are rejected, as with JSON. URL query keys are not. Declare extra keys you expect, e.g. `Any().Nullable()` for a CSRF token.
-- **`Email()`**: clearly broken addresses such as `@b.c`, `a b@c.d`, or `a@b..c` are rejected.
+- **Strict forms**: with `Setting{Strict: true}`, `LoadFormHttp` now rejects undeclared keys in the request body, including file parts, as with JSON. Declare every extra key your form sends, such as CSRF tokens and named submit buttons: `SetRule("csrf_token", map_validator.Any().Nullable())`. URL query keys are not rejected. See [Strict Mode](#strict-mode).
+- **`Email()`**: clearly broken addresses such as `@b.c`, `a b@c.d`, or `a@b..c` are rejected. Surrounding spaces still pass, so trimming with a manipulator keeps working.
 - **`List(Any())`**: the value must be a list, and container `WithMin`/`WithMax` and `ListRules.Unique` apply. Elements stay completely free, including `null`.
 - **`LoadJsonHttp` / `ValidateJSON`**: anything but whitespace after the first JSON value returns `ErrInvalidJsonFormat`.
+- **Multipart forms**: if a key is in both the URL and the body, the body value now wins, as with urlencoded forms.
 
-To stay on the current behavior, pin the version in `go.mod`:
+[CHANGELOG.md](CHANGELOG.md) has a migration guide with before/after examples. To postpone the upgrade, pin the version in `go.mod`:
 
 ```
 require github.com/Rhyanz46/go-map-validator v0.0.49
 ```
 
-`go get -u` would move past this pin. See [CHANGELOG.md](CHANGELOG.md) for details and how to update other dependencies without moving it.
+`go get -u` would move past this pin; the v0.0.49 changelog entry shows how to update other dependencies without moving it.
 
 ## Install
 
@@ -74,7 +75,7 @@ _ = result.Bind(&dto2)
 - Nested object (`Object`) and list of object (`ListObject`).
 - Uniqueness across sibling fields (`Unique`).
 - Conditional required: `RequiredWithout` and `RequiredIf`.
-- Strict mode to reject unknown keys (`Setting{Strict:true}`).
+- Strict mode to reject unknown keys in JSON, maps, and form bodies (`Setting{Strict:true}`).
 - Custom messages for type/regex/min/max/unique/enum value.
 - Manipulators to post-process values.
 - Extensions lifecycle hooks.
@@ -169,6 +170,8 @@ _ = extra.Bind(&dto)
 ```
 
 Note: JSON numbers decode as `float64` within float64's exact range; integer literals beyond 2^53 are preserved as `int64` end-to-end, so large IDs never lose precision. Integer rules accept whole numbers from JSON and reject fractional values (`2.5` fails an `Int()` rule).
+
+The body must hold exactly one JSON value. Anything but whitespace after it returns `ErrInvalidJsonFormat`. An empty body or a literal `null` counts as an empty payload. The body is read to the end, so set `ReadTimeout` on your server and limit the size with `http.MaxBytesReader`.
 
 ## One-liner for JSON handlers
 
@@ -265,7 +268,7 @@ Since v0.0.48, `List(NestedObject(item))` is an equivalent spelling — the item
 
 ## Whitelist Binding & Escape Hatches
 
-`map_validator` performs **whitelist binding**: only fields declared via `SetRule()` survive into the bound struct. Fields present in the JSON body but not in the rules are silently filtered out before `Bind()`.
+`map_validator` performs **whitelist binding**: only fields declared via `SetRule()` survive into the bound struct. Fields present in the JSON body but not in the rules are silently filtered out before `Bind()`, unless [strict mode](#strict-mode) is on, in which case they are rejected.
 
 ```go
 type Req struct {
@@ -298,7 +301,7 @@ SetRule("emails", map_validator.List(map_validator.Email()))               // va
 SetRule("scores", map_validator.List(map_validator.Int().Between(0,100)).WithMax(10)) // up to 10 ints, 0..100 each
 ```
 
-`List(...)` accepts `Str()`, `Int()`, `Int64()`, `Float64()`, `Bool()`, `Email()`, `UUID()`, `IPv4()`, `StrEnum(...)`, and `IntEnum(...)` as element rules. Element regex (`Str().Regex(p)`) and custom messages (`.WithMsg(CustomMsg{OnMax:...})`) also work — the message receives `${field}`, `${actual_length}`, `${expected_max_length}` for the failing element.
+`List(...)` accepts `Str()`, `Int()`, `Int64()`, `Float64()`, `Bool()`, `Email()`, `UUID()`, `IPv4()`, `StrEnum(...)`, `IntEnum(...)`, and `Any()` as element rules. Element regex (`Str().Regex(p)`) and custom messages (`.WithMsg(CustomMsg{OnMax:...})`) also work — the message receives `${field}`, `${actual_length}`, `${expected_max_length}` for the failing element. If the element has no limit of its own, `OnMin`/`OnMax` describe the item count instead.
 
 ### `Any()` — passthrough escape hatch
 
@@ -311,11 +314,18 @@ SetRule("settings", map_validator.Any().Nullable())   // optional, any value
 
 `Any()` short-circuits all type/format/range checks. The value (map, array, primitive, or null when `Nullable()`) is preserved as-is for `Bind()`. Pair with `.Nullable()` if the field is optional; otherwise the field is required.
 
+Use `List(Any())` when the field must be a list but its elements can be anything, including `null` and mixed types. Limits chained after `List(...)` apply to the item count:
+
+```go
+SetRule("events", map_validator.List(map_validator.Any()).WithMax(100)) // a list of up to 100 items, any content
+```
+
 ### When to use which
 
 | Scenario | Use |
 |---|---|
 | Array of strings/ints/UUIDs/emails | `List(elem)` |
+| Array with mixed or unvalidated items | `List(Any())` |
 | Heterogeneous metadata, third-party payload | `Any()` |
 | Field has known nested shape | `NestedObject(rules)` |
 | Array of objects with known shape | `ListOfObject(itemRules)` |
@@ -448,11 +458,26 @@ Use-cases:
 
 Set `Setting{Strict:true}` in a rules group to reject any unknown keys at that object level. Apply again for nested rules where needed.
 
+This covers `Load`, `LoadJsonHttp`, and, since v0.0.50, `LoadFormHttp`. For forms, every undeclared key in the request body is rejected: urlencoded values, multipart values, and file parts, even when empty. URL query keys such as `utm_source` are ignored unless a rule declares them; a declared key is read from the URL only when the body lacks it. Declare the extra keys your form sends:
+
+```go
+rules := map_validator.BuildRoles().
+    SetRule("name", map_validator.Str().WithMax(100)).
+    SetRule("csrf_token", map_validator.Any().Nullable()).                    // hidden field
+    SetRule("action", map_validator.StrEnum("save", "publish").Nullable()).   // <button name="action" value="save">
+    SetRule("avatar", map_validator.Rules{File: true, Null: true}).           // optional file input
+    SetSetting(map_validator.Setting{Strict: true}).
+    Done()
+// any other body key → "'is_admin' is not allowed key"
+```
+
+Strict mode only sees what `net/http` parses: it does not notice undeclared keys in urlencoded bodies of methods other than POST, PUT, and PATCH, or in malformed bodies. Those values never reach the validated data.
+
 ## Notes & Caveats
 
 - JSON numbers decode as `float64` within float64's exact range; integer literals beyond 2^53 are preserved as `int64` end-to-end. Integer rules accept whole numbers and reject fractional values.
 - `LoadFormHttp` auto-coerces scalar values: numbers become `float64` (integers beyond 2^53 stay `int64`), booleans become `bool`; unparseable values stay strings and fail the declared type check. Compound rules (`Object`, `ListObject`, `List`) are rejected with `ErrUnsupportType`, and file fields bind through `Bind()` as `FileRequest`.
-- Email validation is simple (checks `@` and `.`), not full RFC compliance.
+- Email validation only rejects clearly broken addresses: it requires exactly one `@`, a non-empty local part, no whitespace inside, and a domain that contains a dot and has no empty label. It is not full RFC compliance. Surrounding whitespace passes and stays in the value; remove it with a trim manipulator.
 - Error reporting returns the first encountered error (no multi-error aggregation with field paths yet). Evaluation order is deterministic: rule keys are validated in sorted order and strict-mode unknown-key errors are reported first.
 - Custom messages are not yet available for: null errors and specific `RequiredWithout` / `RequiredIf` messages.
 - Empty rules no longer panic. `SetRules` accepts them silently; the subsequent `Load` / `LoadJsonHttp` / `LoadFormHttp` returns `ErrNoRules` so callers can handle it uniformly.
