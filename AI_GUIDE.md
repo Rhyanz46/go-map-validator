@@ -1396,7 +1396,7 @@ rules := map_validator.BuildRoles().
     SetRule("name", map_validator.Str().WithMax(100)).
     SetRule("csrf_token", map_validator.Any().Nullable()).
     SetRule("action", map_validator.StrEnum("save", "publish").Nullable()). // <button name="action" value="save">
-    SetRule("avatar", map_validator.Rules{File: true, Null: true}).         // optional file input
+    SetRule("avatar", map_validator.File().Nullable()).                     // optional file input
     SetSetting(map_validator.Setting{Strict: true}).
     Done()
 ```

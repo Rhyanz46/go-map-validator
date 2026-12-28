@@ -186,7 +186,7 @@ func (s *wrapperRunState) errorCount() int {
 func (s *wrapperRunState) scope(path *pathNode) *wrapperRunState {
 	inner := newWrapperRunState()
 	if s != nil {
-		inner.errs, inner.path, inner.inDefault = s.errs, path, s.inDefault
+		inner.errs, inner.path, inner.inDefault, inner.afterChecks = s.errs, path, s.inDefault, s.afterChecks
 	}
 	return inner
 }

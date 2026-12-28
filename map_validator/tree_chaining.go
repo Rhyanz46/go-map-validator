@@ -18,6 +18,7 @@ type chainState struct {
 	// isObject marks a nested rules group: only its children reach the output,
 	// even when there are none.
 	isObject bool
+	input    *checkInput // set only when an enclosing rule has a Check
 }
 
 func (cs *chainState) AddError(err error) ChainerType {

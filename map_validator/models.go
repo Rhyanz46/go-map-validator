@@ -144,6 +144,14 @@ type Rules struct {
 	MinTime  *time.Time
 	MaxTime  *time.Time
 
+	// MaxFileSize (bytes) and FileTypes ("image/png", "image/*") need File.
+	MaxFileSize *int64
+	FileTypes   []string
+
+	// Checks are your own rules. See the Check method.
+	Checks     []CheckFunc
+	itemChecks []CheckFunc // for the elements of a list, set by List
+
 	RequiredWithout []string
 	RequiredIf      []string
 	Object          RulesWrapper

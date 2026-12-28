@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to incremental patch versioning (`v0.0.x`).
 
+## [v0.0.55] - 2026-12-28
+
+### Added
+
+- **`.Check(func(value interface{}) error)`** adds a rule of your own to any field, list element, list or object. It receives the Go type of the rule from every source, such as `int` for `Int()` and `time.Time` for `Date()`. Its error is returned as is, with code `custom`. On `NestedObject` it can compare fields.
+- **`File()`**, short for `Rules{File: true}`.
+- **`.WithMaxFileSize(bytes)`** and **`.WithFileTypes("image/png", "image/*")`** limit uploaded files. The size and the type are taken from the content, not from what the client claims. New error codes: `file_too_large` and `file_type_not_allowed`.
+
+### Fixed
+
+- `LoadFormHttp` returns the `*http.MaxBytesError` when the body is larger than your `http.MaxBytesReader` limit. The fields and files after the limit were dropped without an error, so optional ones looked as if they were never sent. This also works when a middleware parsed the form first and ignored the error.
+
+Existing rules behave as before. Only unkeyed struct literals of `Rules` stop compiling, because it has new fields.
+
 ## [v0.0.54] - 2026-12-28
 
 **BREAKING: some input that v0.0.53 accepts is rejected, and default limit messages have new wording.** Your code still compiles, unless it uses an unkeyed `ListRules` literal, but the differences only show at runtime. The migration guide lists what to check.

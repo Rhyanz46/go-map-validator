@@ -156,7 +156,9 @@ func (state *dataState) LoadFormHttp(r *http.Request) (*finalOperation, error) {
 			return nil, err
 		}
 	}
-	parseFormBody(r)
+	if err := parseFormBody(r); err != nil {
+		return nil, err
+	}
 	mapData := map[string]interface{}{}
 	for key, rule := range state.rules.getRules() {
 		if rule.File {

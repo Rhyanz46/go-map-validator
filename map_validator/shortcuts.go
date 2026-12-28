@@ -40,6 +40,10 @@ func DateTime() Rules { return Rules{DateTime: true} }
 // Milliseconds are not supported.
 func UnixTime() Rules { return Rules{UnixTime: true} }
 
+// File accepts an uploaded file of a multipart form and returns a FileRequest.
+// Limit it with WithMaxFileSize and WithFileTypes.
+func File() Rules { return Rules{File: true} }
+
 // --- Enum constructors (base-typed to avoid reflect gymnastics at call site) ---
 
 func StrEnum(items ...string) Rules {
@@ -69,6 +73,8 @@ func ListOfObject(w RulesWrapper) Rules { return Rules{ListObject: w} }
 //	List(StrEnum("a", "b", "c"))       // each element ∈ {"a","b","c"}
 //	List(Str()).Nullable()             // the list may be null, its elements may not
 //	List(Str().Nullable())             // the list and its elements may be null
+//	List(Str().Check(f))               // f runs for each element
+//	List(Str()).Check(f)               // f runs once, for the whole list
 //	List(Int().Default(1))             // the list may be null; null elements become 1
 //	List(Str()).Default([]string{"a"}) // the whole list has a default
 //	List(Any())                        // must be a list; elements (even null) are free
@@ -89,6 +95,11 @@ func List(elem Rules) Rules {
 	// are interpreted as container-size constraints, not element constraints.
 	elem.Min = nil
 	elem.Max = nil
+	// The same goes for checks
+	if len(elem.itemChecks) > 0 || len(elem.Checks) > 0 && (elem.List != nil || elem.ListObject != nil) {
+		elem.Checks = []CheckFunc{checkInNestedList}
+	}
+	elem.itemChecks, elem.Checks = elem.Checks, nil
 	elem.List = BuildListRoles().SetListRule(list)
 	return elem
 }
@@ -137,6 +148,43 @@ func (r Rules) WithMinTime(t time.Time) Rules { r.MinTime = &t; return r }
 
 // WithMaxTime sets the latest time allowed, t included. See WithMinTime.
 func (r Rules) WithMaxTime(t time.Time) Rules { r.MaxTime = &t; return r }
+
+// WithMaxFileSize sets the largest file size allowed, in bytes: 5<<20 is 5 MB.
+// The file has already been received by then, so also limit the whole request
+// with http.MaxBytesReader. WithMax does not limit files.
+func (r Rules) WithMaxFileSize(bytes int64) Rules { r.MaxFileSize = &bytes; return r }
+
+// WithFileTypes sets the MIME types allowed, such as "application/pdf" or
+// "image/*". The type is detected from the first bytes of the file with
+// http.DetectContentType; the file name and the Content-Type header are ignored.
+// Types that it cannot detect, such as "image/svg+xml", are an invalid rule.
+func (r Rules) WithFileTypes(types ...string) Rules {
+	r.FileTypes = append([]string{}, types...)
+	return r
+}
+
+// Check adds a rule of your own. It runs after the type, format and limit rules
+// of the field, and before its manipulators and UniqueFrom. The error it returns
+// is reported as is; use errors.Is to find it. Several checks run in order until
+// one fails.
+//
+// The value has the Go type of the rule, whatever the source: string for Str,
+// Email, IPv4 and StrEnum, int for Int and IntEnum, int64 for Int64, float64,
+// bool, uuid.UUID for UUID, time.Time for dates, FileRequest for File,
+// map[string]interface{} for NestedObject and []interface{} for lists. Any
+// keeps the type it has. A check does not run for a missing or null value,
+// but values inside an object or a list can be nil.
+//
+// Checks on NestedObject can compare fields. They run when all fields inside are
+// valid.
+//
+// f must not modify the value, which is a copy shared with the other checks. It
+// must be safe for concurrent use, since rules are shared. Keep it to the
+// value itself: database lookups belong in the service layer.
+func (r Rules) Check(f CheckFunc) Rules {
+	r.Checks = append(append([]CheckFunc{}, r.Checks...), f)
+	return r
+}
 
 func (r Rules) Regex(pattern string) Rules        { r.RegexString = pattern; return r }
 func (r Rules) WithMsg(m CustomMsg) Rules         { r.CustomMsg = m; return r }
