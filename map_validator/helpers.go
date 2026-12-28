@@ -7,36 +7,43 @@ import "net/http"
 //
 // It is functionally equivalent to:
 //
-//	op, err := NewValidateBuilder().SetRules(rules).LoadJsonHttp(r)
+//	op, err := NewValidateBuilder().AddExtension(extension).SetRules(rules).LoadJsonHttp(r)
 //	...
 //	extra, err := op.RunValidate()
 //	...
 //	var out T
 //	err = extra.Bind(&out)
 //
+// The extensions are optional and run in the given order. If an extension is
+// for a single request, pass a new one in every call.
+//
 // Errors are forwarded verbatim from the underlying layers (ErrNoRules,
-// ErrInvalidJsonFormat, validation errors) so callers keep full fidelity for
-// logging and response messages.
+// ErrInvalidJsonFormat, extension and validation errors) so callers keep full
+// fidelity for logging and response messages.
 //
 // A nil request returns an error — it never panics. Empty rules return
 // ErrNoRules. The returned T is the zero value on any error path.
-func ValidateJSON[T any](r *http.Request, rules RulesWrapper) (T, error) {
-	return validateJSON[T](r, rules, (*finalOperation).RunValidate)
+func ValidateJSON[T any](r *http.Request, rules RulesWrapper, extensions ...ExtensionType) (T, error) {
+	return validateJSON[T](r, rules, extensions, (*finalOperation).RunValidate)
 }
 
 // ValidateJSONAll is ValidateJSON, except that it returns all validation errors
 // at once as a *ValidationErrors; see RunValidateAll. It stops after maxErrors
 // errors; zero or less means DefaultMaxErrors. Other errors (ErrNoRules,
-// ErrInvalidJsonFormat, Bind errors) are returned as they are.
-func ValidateJSONAll[T any](r *http.Request, rules RulesWrapper, maxErrors int) (T, error) {
-	return validateJSON[T](r, rules, func(op *finalOperation) (*ExtraOperationData, error) {
+// ErrInvalidJsonFormat, extension and Bind errors) are returned as they are.
+func ValidateJSONAll[T any](r *http.Request, rules RulesWrapper, maxErrors int, extensions ...ExtensionType) (T, error) {
+	return validateJSON[T](r, rules, extensions, func(op *finalOperation) (*ExtraOperationData, error) {
 		return op.RunValidateAll(maxErrors)
 	})
 }
 
-func validateJSON[T any](r *http.Request, rules RulesWrapper, run func(*finalOperation) (*ExtraOperationData, error)) (T, error) {
+func validateJSON[T any](r *http.Request, rules RulesWrapper, extensions []ExtensionType, run func(*finalOperation) (*ExtraOperationData, error)) (T, error) {
 	var zero T
-	op, err := NewValidateBuilder().SetRules(rules).LoadJsonHttp(r)
+	builder := NewValidateBuilder()
+	for _, extension := range extensions {
+		builder.AddExtension(extension)
+	}
+	op, err := builder.SetRules(rules).LoadJsonHttp(r)
 	if err != nil {
 		return zero, err
 	}

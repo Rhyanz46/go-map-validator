@@ -61,7 +61,7 @@ var dto CreateUser
 if err := extra.Bind(&dto); err != nil { return err }
 ```
 
-Use the 5-step form when you need `GetFilledField()` / `GetNullField()` / `GetData()` between validation and bind, or when you have custom post-processing. Extensions also need this form: `ValidateJSON` creates its own builder and cannot register one.
+Use the 5-step form when you need `GetFilledField()` / `GetNullField()` / `GetData()` between validation and bind, or when you have custom post-processing.
 
 ---
 
@@ -507,7 +507,7 @@ type ExtensionType interface {
 }
 ```
 
-Register via `NewValidateBuilder().AddExtension(ext).SetRules(rules)`. Extensions cannot be used with `ValidateJSON`; load with `LoadJsonHttp`, then call `RunValidate` and `Bind`.
+Register via `NewValidateBuilder().AddExtension(ext).SetRules(rules)`. `ValidateJSON[T](r, rules, ext)` and `ValidateJSONAll[T](r, rules, maxErrors, ext)` take them as the last arguments. They run in the given order.
 
 Use cases: normalize cross-field input, convert multipart form strings to numbers, enrich data with cross-cutting rules.
 

@@ -7,6 +7,10 @@ and this project adheres to incremental patch versioning (`v0.0.x`).
 
 ## [Unreleased]
 
+### Added
+
+- `ValidateJSON` and `ValidateJSONAll` take extensions as optional last arguments: `ValidateJSON[Order](r, rules, extension)`. Existing calls compile and behave as before. Only code that stores one of these functions in a variable with a written-out function type needs the new signature.
+
 ### Fixed
 
 - `LoadJsonHttp` treats a nil `r.Body` as an empty body instead of panicking. Go servers always set the body, so this only affected requests made with `http.NewRequest(method, url, nil)`, for example in tests, and middleware that sets the body to nil.
