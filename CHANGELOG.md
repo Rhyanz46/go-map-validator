@@ -5,7 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to incremental patch versioning (`v0.0.x`).
 
-## [Unreleased]
+## [v0.0.56] - 2026-12-29
+
+### Added
+
+- `ValidateJSON` and `ValidateJSONAll` take extensions as optional last arguments: `ValidateJSON[Order](r, rules, extension)`. Existing calls compile and behave as before. Only code that stores one of these functions in a variable with a written-out function type needs the new signature.
 
 ### Fixed
 

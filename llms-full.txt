@@ -61,7 +61,7 @@ var dto CreateUser
 if err := extra.Bind(&dto); err != nil { return err }
 ```
 
-Use the 5-step form when you need `GetFilledField()` / `GetNullField()` / `GetData()` between validation and bind, or when you have custom post-processing. Extensions also need this form: `ValidateJSON` creates its own builder and cannot register one.
+Use the 5-step form when you need `GetFilledField()` / `GetNullField()` / `GetData()` between validation and bind, or when you have custom post-processing.
 
 ---
 
@@ -507,7 +507,7 @@ type ExtensionType interface {
 }
 ```
 
-Register via `NewValidateBuilder().AddExtension(ext).SetRules(rules)`. Extensions cannot be used with `ValidateJSON`; load with `LoadJsonHttp`, then call `RunValidate` and `Bind`.
+Register via `NewValidateBuilder().AddExtension(ext).SetRules(rules)`. `ValidateJSON[T](r, rules, ext)` and `ValidateJSONAll[T](r, rules, maxErrors, ext)` take them as the last arguments. They run in the given order.
 
 Use cases: normalize cross-field input, convert multipart form strings to numbers, enrich data with cross-cutting rules.
 
@@ -712,7 +712,12 @@ rules := map_validator.BuildRoles().
 
 ## Changelog Highlights
 
-### v0.0.55 (current)
+### v0.0.56 (current)
+
+- `ValidateJSON` and `ValidateJSONAll` take extensions as optional last arguments: `ValidateJSON[Order](r, rules, extension)`
+- `LoadJsonHttp` treats a nil request body as empty instead of panicking
+
+### v0.0.55
 
 - Added `.Check(func(value interface{}) error)` for your own rules.
 - Added `File()`, `.WithMaxFileSize(bytes)`, `.WithFileTypes(types...)` and the codes `file_too_large` and `file_type_not_allowed`.

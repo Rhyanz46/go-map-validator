@@ -9,6 +9,11 @@ Simple, declarative validation for Go maps and HTTP payloads with nested and lis
 
 Examples: see the test suite: https://github.com/Rhyanz46/go-map-validator/tree/main/test
 
+## What's new in v0.0.56
+
+- `ValidateJSON` and `ValidateJSONAll` take extensions as optional last arguments: `ValidateJSON[Order](r, rules, extension)`.
+- `LoadJsonHttp` no longer panics on a nil request body; it treats it as empty.
+
 ## What's new in v0.0.55
 
 - **Your own rules**: `Str().Check(func(v interface{}) error { ... })`. See [Custom Checks](#custom-checks).
@@ -231,7 +236,7 @@ dto, err := map_validator.ValidateJSON[LoginRequest](r, rules)
 if err != nil { return err }
 ```
 
-The 5-step pipeline remains the right choice when you need access to the `ExtraOperationData` returned by `RunValidate()` before bind — e.g. reading `GetFilledField()` / `GetNullField()` / `GetData()`, or running custom logic against the validated map before committing it to your struct. It is also the only way to use [extensions](#extensions): `ValidateJSON` creates its own builder and cannot register one, so lifecycle hooks (`BeforeLoad`, `AfterLoad`, `BeforeValidation`, `AfterValidation`) do not run under it.
+The 5-step pipeline remains the right choice when you need access to the `ExtraOperationData` returned by `RunValidate()` before bind — e.g. reading `GetFilledField()` / `GetNullField()` / `GetData()`, or running custom logic against the validated map before committing it to your struct.
 
 Since rules no longer hold per-call mutable state, the same `rules` value can be declared as a package-level variable and shared across handlers safely — including concurrent requests.
 
@@ -640,6 +645,17 @@ Manipulators run after validation and before `Bind()` on the built value tree. A
 ## Extensions
 
 Implement `ExtensionType` to hook into load/validate lifecycle. Example scaffold: `example_extensions/example.go`.
+
+Pass them after the other arguments, or use `AddExtension` in the pipeline. They run in the given order:
+
+```go
+order, err := map_validator.ValidateJSON[Order](r, rules, extension)
+order, err := map_validator.ValidateJSONAll[Order](r, rules, 0, extension)
+
+op, err := map_validator.NewValidateBuilder().AddExtension(extension).SetRules(rules).LoadJsonHttp(r)
+```
+
+If an extension keeps data about one request, create a new one for every request.
 
 Use-cases:
 - Normalize/transform input across many fields.

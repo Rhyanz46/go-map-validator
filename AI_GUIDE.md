@@ -581,10 +581,9 @@ jsonData.Bind(&requestStruct)
 
 **Kapan pakai pipeline 5-langkah (bukan `ValidateJSON`):**
 - Butuh cek `GetFilledField()` / `GetNullField()` sebelum bind
-- Pakai extension (`NewValidateBuilder().AddExtension(...)`, hook `BeforeValidation`/`AfterValidation`, dst) — `ValidateJSON` tidak punya parameter untuk memasang extension
 - Custom logic di antara `RunValidate` dan `Bind`
 
-Untuk semua kasus lain: pakai `ValidateJSON[T]` (lihat section "Preferred Style" di atas).
+Untuk semua kasus lain: pakai `ValidateJSON[T]` (lihat section "Preferred Style" di atas). Extension dipasang sebagai argumen terakhir: `ValidateJSON[T](r, rules, ext)` atau `ValidateJSONAll[T](r, rules, 0, ext)`.
 
 ## LoadJsonHttp Method
 
