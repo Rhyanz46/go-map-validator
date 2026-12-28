@@ -15,7 +15,7 @@ and this project adheres to incremental patch versioning (`v0.0.x`).
 
 ### Fixed
 
-- `LoadFormHttp` returns the `*http.MaxBytesError` when the body is larger than your `http.MaxBytesReader` limit. The fields and files after the limit were dropped without an error, so optional ones looked as if they were never sent.
+- `LoadFormHttp` returns the `*http.MaxBytesError` when the body is larger than your `http.MaxBytesReader` limit. The fields and files after the limit were dropped without an error, so optional ones looked as if they were never sent. This also works when a middleware parsed the form first and ignored the error.
 
 Existing rules behave as before. Only unkeyed struct literals of `Rules` stop compiling, because it has new fields.
 

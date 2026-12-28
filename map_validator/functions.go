@@ -177,9 +177,24 @@ type wrapperRunState struct {
 	// inDefault is set while checking a Default, whose errors are rule mistakes
 	inDefault bool
 
-	// forCheck is set inside a rule with a Check, which needs the values as they
-	// are before the manipulators run
-	forCheck bool
+	// afterChecks is set inside a rule with a Check, which needs the values as
+	// they are before the manipulators run
+	afterChecks *finishQueue
+}
+
+// finishQueue holds the manipulators and unique checks of list items until the
+// checks around the list are done. Inner lists come before the lists they are in.
+type finishQueue struct {
+	steps []func() error
+}
+
+func (q *finishQueue) run() error {
+	for _, step := range q.steps {
+		if err := step(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func newWrapperRunState() *wrapperRunState {
@@ -208,6 +223,7 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 
 	errCount := state.errorCount()
 	res, err = validateField(key, data, rule, loadedFrom, onItemError)
+	itemsValid := state.errorCount() == errCount // false when it reported items of a list
 
 	// valueState reports the errors inside this value
 	valueState := state
@@ -216,10 +232,10 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 		valueState = state.scope(nil)
 		valueState.inDefault = true
 	}
-	if err == nil && state != nil && state.forCheck && !rule.hasFields() && state.errorCount() == errCount {
-		cChain.(*chainState).input, err = newCheckInput(res, rule, key, func(index int, itemErr error) error {
+	if err == nil && state != nil && state.afterChecks != nil && !rule.hasFields() && itemsValid {
+		cChain.(*chainState).input, err = newCheckInput(res, rule, key, defaultItemErrors(data[key], func(index int, itemErr error) error {
 			return valueState.fail(path.item(index), itemErr)
-		})
+		}))
 		if err != nil && valueState.inDefault {
 			err = asRuleError(err)
 		}
@@ -345,7 +361,17 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 
 	fieldErrCount := state.errorCount()
 	state = valueState
-	needInput := rule.hasFields() && (len(rule.Checks) > 0 || len(rule.itemChecks) > 0 || state != nil && state.forCheck)
+	needInput := rule.hasFields() && (len(rule.Checks) > 0 || len(rule.itemChecks) > 0 || state != nil && state.afterChecks != nil)
+	var queue *finishQueue
+	ownsQueue := false
+	if needInput {
+		if state != nil {
+			queue = state.afterChecks
+		}
+		if queue == nil {
+			queue, ownsQueue = &finishQueue{}, true
+		}
+	}
 	node := cChain.(*chainState)
 
 	// nested object — a rule that also carries List belongs to the
@@ -358,7 +384,7 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 			return nil, state.fail(path, buildErrorMessage(CodeInvalidType, key, "is not valid object"))
 		}
 		innerState := state.scope(path)
-		innerState.forCheck = needInput
+		innerState.afterChecks = queue
 		if rule.Object.getSetting().Strict {
 			if err := checkStrictKeys(rule.Object, objRes, innerState); err != nil {
 				return nil, err
@@ -391,12 +417,14 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 		manipulated := make([]interface{}, 0, len(listRes))
 		listInput := &checkInput{}
 		itemInputs := make([]interface{}, 0, len(listRes))
+		var finishItems []func() error // used when they have to wait for checks
+		finishFailed := false
 		errCount := state.errorCount()
 		for index, xRes := range listRes {
 			if m, ok := xRes.(map[string]interface{}); ok {
 				// Validate as object with the provided child rules
 				itemState := state.scope(path.item(index))
-				itemState.forCheck = needInput
+				itemState.afterChecks = queue
 				itemErrCount := state.errorCount()
 				if innerWrapper.getSetting().Strict {
 					if err := checkStrictKeys(innerWrapper, m, itemState); err != nil {
@@ -425,21 +453,35 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 				// The item chain is detached from the root chain, so run its
 				// manipulators and unique checks locally — otherwise they are
 				// silently skipped by the root-level traversal in RunValidate.
-				if err = finishChain(tmpChain, itemState.errs); err != nil {
+				position := len(manipulated)
+				manipulated = append(manipulated, nil)
+				finishItem := func() error {
+					before := state.errorCount()
+					if err := finishChain(tmpChain, itemState.errs); err != nil {
+						return err
+					}
+					if state.errorCount() > before {
+						finishFailed = true
+					}
+					if finishFailed || state.errorCount() > errCount {
+						return nil // the run fails, so the data is not needed
+					}
+					// collect validated/manipulated item data back into the slice
+					itemMapFull := tmpChain.GetResult().ToMap()
+					filtered := make(map[string]interface{})
+					for keyAllowed := range itemRules {
+						if val, ok := itemMapFull[keyAllowed]; ok {
+							filtered[keyAllowed] = val
+						}
+					}
+					manipulated[position] = filtered
+					return nil
+				}
+				if queue != nil {
+					finishItems = append(finishItems, finishItem)
+				} else if err = finishItem(); err != nil {
 					return nil, err
 				}
-				if state.errorCount() > errCount {
-					continue // the run fails, so the data is not needed
-				}
-				// collect validated/manipulated item data back into the slice
-				itemMapFull := tmpChain.GetResult().ToMap()
-				filtered := make(map[string]interface{})
-				for keyAllowed := range itemRules {
-					if val, ok := itemMapFull[keyAllowed]; ok {
-						filtered[keyAllowed] = val
-					}
-				}
-				manipulated = append(manipulated, filtered)
 			} else if rule.List != nil && rule.Object != nil && !rule.Any {
 				// validateField already reported this non-object item
 				continue
@@ -494,17 +536,33 @@ func validateRecursive(pChain ChainerType, wrapper RulesWrapper, state *wrapperR
 			if needInput {
 				listInput.value = itemInputs
 				node.input = listInput
+				queue.steps = append(queue.steps, func() error {
+					for _, finishItem := range finishItems {
+						if err := finishItem(); err != nil {
+							return err
+						}
+					}
+					if finishFailed {
+						cChain.SetValue(nil)
+					}
+					return nil
+				})
 			}
 		}
 	}
 
 	// Checks of a rule with fields wait until the fields are valid
-	if rule.hasFields() && state.errorCount() == fieldErrCount {
+	if rule.hasFields() && itemsValid && state.errorCount() == fieldErrCount {
 		if err = node.input.run(rule.Checks, key); err != nil {
 			if err = state.fail(path, err); err != nil {
 				return nil, err
 			}
 			cChain.SetValue(nil)
+		}
+	}
+	if ownsQueue {
+		if err = queue.run(); err != nil {
+			return nil, err
 		}
 	}
 
@@ -777,6 +835,9 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		if validator.Any {
 			allValid := true
 			for index, it := range sliceDataX {
+				if _, isObject := it.(map[string]interface{}); isObject && validator.hasFields() {
+					continue // checked after its fields
+				}
 				if err := checkValue(it, Rules{Any: true}, validator.itemChecks, field, nil); err != nil {
 					allValid = false
 					if err = onItemError(index, err); err != nil {
@@ -837,7 +898,7 @@ func validateValueInternal(data interface{}, validator Rules, dataFrom loadFromT
 		if allValid {
 			rule := validator
 			rule.Type = originalElementKind
-			if err := checkValue(sliceDataX, rule, validator.Checks, field, onItemError); err != nil {
+			if err := checkValue(sliceDataX, rule, validator.Checks, field, defaultItemErrors(data, onItemError)); err != nil {
 				return nil, err
 			}
 		}
@@ -1590,18 +1651,25 @@ func checkStrictKeys(wrapper RulesWrapper, data map[string]interface{}, state *w
 // files after the limit are lost, which would look as if they were never sent.
 // Other errors are ignored just as FormValue does: a body that is not multipart
 // is expected here.
+//
+// The errors of net/http are not enough to find it. ParseMultipartForm hides the
+// one of an urlencoded body, a cut in the header of a part looks like a malformed
+// header, and a middleware may have parsed the body and ignored the error. But a
+// MaxBytesReader that went over its limit repeats its error on every read, even
+// one of zero bytes, which takes nothing from other bodies.
 func parseFormBody(r *http.Request) error {
-	if r.MultipartForm != nil {
-		return nil
-	}
-	// ParseMultipartForm hides the error of an urlencoded body
-	err := r.ParseForm()
-	var tooLarge *http.MaxBytesError
-	if !errors.As(err, &tooLarge) {
+	var err error
+	if r.MultipartForm == nil {
 		err = r.ParseMultipartForm(formMaxMemory)
 	}
+	var tooLarge *http.MaxBytesError
 	if errors.As(err, &tooLarge) {
 		return err
+	}
+	if r.Body != nil {
+		if _, err = r.Body.Read(nil); errors.As(err, &tooLarge) {
+			return err
+		}
 	}
 	return nil
 }

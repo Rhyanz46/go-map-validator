@@ -326,10 +326,10 @@ rules := map_validator.BuildRoles().
 
 - The value has the Go type of the rule, whether it came from JSON, a form or a map: `string`, `int` for `Int()` and `IntEnum()`, `int64` for `Int64()`, `float64`, `bool`, `uuid.UUID`, `time.Time` for dates, `FileRequest`, `map[string]interface{}` for objects, `[]interface{}` for lists. `Any()` keeps the type it has.
 - A missing or null value is not checked. Inside an object or a list, an optional value can be `nil`, so test for it before a type assertion.
-- `List(elem.Check(f))` checks each element. `List(elem).Check(f)` checks the whole list.
+- `List(elem.Check(f))` checks each element. `List(elem).Check(f)` checks the whole list. Lists inside lists are not supported, so a check in `List(List(...))` is an `invalid_rule` error.
 - A check on an object or a list runs only when everything inside is valid, and sees declared keys only.
-- Several checks run in order until one fails. They all run before manipulators, also those of the items in a list. `UniqueFrom` compares the final values, so it runs after the checks.
-- Do not modify the value. Checks share a copy, so a change does not reach the result, but later checks see it. Only maps and slices are copied: a pointer inside an `Any()` value from Go code is shared.
+- Several checks run in order until one fails. The checks of a value and of the lists and objects around it run before its manipulators. `UniqueFrom` compares the final values, so it runs after them.
+- Do not modify the value. Checks share a copy, so a change does not reach the result, but later checks see it. Only maps, slices and arrays are copied: a pointer or a struct field inside an `Any()` value from Go code is shared.
 - Rules are shared, so a check must be safe for concurrent use. Keep it to the value itself; database lookups belong in the service layer.
 
 ## File Limits

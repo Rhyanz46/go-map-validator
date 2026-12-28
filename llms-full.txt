@@ -166,10 +166,10 @@ func (r Rules) WithRequiredWithout(fields ...string) Rules // required when thes
 
 ### `.Check(f)`
 
-- Runs after the type, format and limit rules of the field pass, and before manipulators (also those of list items) and `UniqueFrom`. Must not modify the value. The error is returned verbatim with code `custom`. Several checks run in order until one fails.
+- Runs after the type, format and limit rules of the field pass, and before manipulators and `UniqueFrom`, also those of the items when the check is on a list or around it. Must not modify the value. The error is returned verbatim with code `custom`. Several checks run in order until one fails.
 - `value` has the Go type of the rule for every source: `string`; `int` for `Int()`/`IntEnum()`; `int64` for `Int64()`; `float64`; `bool`; `uuid.UUID`; `time.Time`; `FileRequest`; `map[string]interface{}` for `NestedObject`; `[]interface{}` for lists. `Any()` passes the value unchanged (a JSON number is `float64`, or `int64` beyond 2^53).
 - Not called for a missing or null value. Values inside a map or list can be `nil`; test before a type assertion.
-- `List(elem.Check(f))` runs per element, `List(elem).Check(f)` once for the list. `NestedObject(w).Check(f)` can compare fields; it runs only when all of them are valid.
+- `List(elem.Check(f))` runs per element, `List(elem).Check(f)` once for the list. `List(List(elem.Check(f)))` is an `invalid_rule` error. `NestedObject(w).Check(f)` can compare fields; it runs only when all of them are valid.
 - Must be safe for concurrent use. No database or network calls: those belong in the service layer.
 
 ```go

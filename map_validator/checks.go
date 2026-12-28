@@ -1,6 +1,7 @@
 package map_validator
 
 import (
+	"errors"
 	"io"
 	"math"
 	"reflect"
@@ -46,7 +47,7 @@ func newCheckInput(value interface{}, rule Rules, field string, onItemError item
 
 	items, ok := toInterfaceSlice(value)
 	if !ok {
-		in.value = value
+		in.value = in.copyFree(value)
 		return in, nil
 	}
 	itemRule := rule
@@ -135,11 +136,32 @@ func (in *checkInput) convert(value interface{}, rule Rules, field string) (inte
 		}
 		return nil, buildErrorMessage(CodeInvalidType, field, "should be '"+kind.String()+"'")
 	}
-	return converted, nil
+	return in.copyFree(converted), nil
 }
 
-// copyFree copies the maps and slices that JSON decodes to. Other values without
-// a rule are passed on as they are.
+// defaultItemErrors reports the error of a null list element as a mistake in the
+// rules: the value that failed is the default of the element.
+func defaultItemErrors(list interface{}, onItemError itemErrorFunc) itemErrorFunc {
+	var items []interface{}
+	return func(index int, err error) error {
+		if items == nil {
+			items, _ = toInterfaceSlice(list)
+		}
+		if index < len(items) && items[index] == nil {
+			err = asRuleError(err)
+		}
+		return onItemError(index, err)
+	}
+}
+
+// checkInNestedList is the check of a rule such as List(List(Str().Check(f))).
+// Nested lists are not supported, so f would never get the value it expects.
+func checkInNestedList(interface{}) error {
+	return withCode(CodeInvalidRule, errors.New("invalid rule: Check does not work in a list inside a list"))
+}
+
+// copyFree copies maps, slices and arrays of any type, also inside each other.
+// Other values, such as structs and pointers, are passed on as they are.
 func (in *checkInput) copyFree(value interface{}) interface{} {
 	switch v := value.(type) {
 	case map[string]interface{}:
@@ -163,8 +185,51 @@ func (in *checkInput) copyFree(value interface{}) interface{} {
 	}
 	if file, ok := asFileRequest(value); ok {
 		in.files = append(in.files, file)
+		return value
+	}
+
+	v := reflect.ValueOf(value)
+	switch v.Kind() {
+	case reflect.Map:
+		if v.IsNil() {
+			return value
+		}
+		out := reflect.MakeMapWithSize(v.Type(), v.Len())
+		for iter := v.MapRange(); iter.Next(); {
+			out.SetMapIndex(iter.Key(), in.copyElement(iter.Value()))
+		}
+		return out.Interface()
+	case reflect.Slice:
+		if v.IsNil() {
+			return value
+		}
+		out := reflect.MakeSlice(v.Type(), v.Len(), v.Len())
+		in.copyElements(out, v)
+		return out.Interface()
+	case reflect.Array:
+		out := reflect.New(v.Type()).Elem()
+		in.copyElements(out, v)
+		return out.Interface()
 	}
 	return value
+}
+
+func (in *checkInput) copyElements(out, from reflect.Value) {
+	switch from.Type().Elem().Kind() {
+	case reflect.Interface, reflect.Map, reflect.Slice, reflect.Array, reflect.Struct, reflect.Ptr:
+		for i := 0; i < from.Len(); i++ {
+			out.Index(i).Set(in.copyElement(from.Index(i)))
+		}
+	default:
+		reflect.Copy(out, from)
+	}
+}
+
+func (in *checkInput) copyElement(element reflect.Value) reflect.Value {
+	if element.Kind() == reflect.Interface && element.IsNil() {
+		return element
+	}
+	return reflect.ValueOf(in.copyFree(element.Interface()))
 }
 
 // checkValue runs the checks of a rule without fields on a validated value.

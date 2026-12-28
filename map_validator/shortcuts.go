@@ -96,6 +96,9 @@ func List(elem Rules) Rules {
 	elem.Min = nil
 	elem.Max = nil
 	// The same goes for checks
+	if len(elem.itemChecks) > 0 || len(elem.Checks) > 0 && (elem.List != nil || elem.ListObject != nil) {
+		elem.Checks = []CheckFunc{checkInNestedList}
+	}
 	elem.itemChecks, elem.Checks = elem.Checks, nil
 	elem.List = BuildListRoles().SetListRule(list)
 	return elem
@@ -161,8 +164,9 @@ func (r Rules) WithFileTypes(types ...string) Rules {
 }
 
 // Check adds a rule of your own. It runs after the type, format and limit rules
-// of the field, and before all manipulators and UniqueFrom. The error it returns is reported as is; use errors.Is
-// to find it. Several checks run in order until one fails.
+// of the field, and before its manipulators and UniqueFrom. The error it returns
+// is reported as is; use errors.Is to find it. Several checks run in order until
+// one fails.
 //
 // The value has the Go type of the rule, whatever the source: string for Str,
 // Email, IPv4 and StrEnum, int for Int and IntEnum, int64 for Int64, float64,
