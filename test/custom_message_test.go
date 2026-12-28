@@ -250,7 +250,7 @@ func TestInvalidLengthMessageCaseOneT(t *testing.T) {
 	if err != nil {
 		t.Errorf("Expected not have error, but got error : %s", err)
 	}
-	expected := "the field 'size' should be or lower than 9999999"
+	expected := "the field 'size' should be at most 9999999"
 	_, err = check.RunValidate()
 	if err.Error() != expected {
 		t.Errorf("Expected %s, but got error : %s", expected, err)

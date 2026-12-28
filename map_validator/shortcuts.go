@@ -67,14 +67,23 @@ func ListOfObject(w RulesWrapper) Rules { return Rules{ListObject: w} }
 //	List(Str()).WithMin(1).WithMax(10) // list has 1..10 string elements
 //	List(UUID())                       // each element is a valid UUID string
 //	List(StrEnum("a", "b", "c"))       // each element ∈ {"a","b","c"}
+//	List(Str()).Nullable()             // the list may be null, its elements may not
+//	List(Str().Nullable())             // the list and its elements may be null
+//	List(Int().Default(1))             // the list may be null; null elements become 1
+//	List(Str()).Default([]string{"a"}) // the whole list has a default
 //	List(Any())                        // must be a list; elements (even null) are free
 func List(elem Rules) Rules {
-	list := ListRules{}
+	list := ListRules{NullableItems: elem.Null}
 	if elem.Min != nil {
 		list.Min = elem.Min
 	}
 	if elem.Max != nil {
 		list.Max = elem.Max
+	}
+	// A default that is a list itself can only be meant for the whole list.
+	if elem.IfNull != nil && !elem.Any && elem.Object == nil && reflect.TypeOf(elem.IfNull).Kind() != reflect.Slice {
+		list.itemDefault = elem.IfNull
+		elem.IfNull = nil
 	}
 	// Reset element Min/Max so the outer Rules' Min/Max (set later via chain)
 	// are interpreted as container-size constraints, not element constraints.

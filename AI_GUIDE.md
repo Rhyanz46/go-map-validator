@@ -808,6 +808,7 @@ SetRule("password", map_validator.Rules{
     RequiredIf: []string{"confirm_password"}, // Required if confirm_password exists
 })
 ```
+When several fields name the same dependency, every one of them is required. `RequiredWithout` differs: one filled field is enough for the whole group.
 
 ### 2. **IfNull - Default Values**
 Provide default values for optional fields:
@@ -1145,7 +1146,7 @@ SetRule("name", map_validator.Rules{
     Type: reflect.String,
     Max:  map_validator.SetTotal(255),
 })
-// Will use default error message: "the field 'name' should be or lower than 255"
+// Will use default error message: "the field 'name' should have at most 255 characters"
 
 SetRule("email", map_validator.Rules{
     Type:        reflect.String,

@@ -340,9 +340,9 @@ func TestV0050_ListAny_NonListCustomMessage(t *testing.T) {
 func TestV0050_ListAny_ContainerSize(t *testing.T) {
 	rule := mv.List(mv.Any()).WithMin(2).WithMax(3)
 	_, err := v50RunJSON(`{"items":[1]}`, v50ItemsRules(rule))
-	v50WantErr(t, err, "the field 'items' should be or greater than 2")
+	v50WantErr(t, err, "the field 'items' should have at least 2 items")
 	_, err = v50RunJSON(`{"items":[1,2,3,4]}`, v50ItemsRules(rule))
-	v50WantErr(t, err, "the field 'items' should be or lower than 3")
+	v50WantErr(t, err, "the field 'items' should have at most 3 items")
 	for _, body := range []string{`{"items":[null,"a long enough string"]}`, `{"items":[1,{},[]]}`} {
 		_, err = v50RunJSON(body, v50ItemsRules(rule))
 		v50WantOK(t, err)
@@ -587,7 +587,7 @@ func TestV0050_ListCount_ElementMessageNotReused(t *testing.T) {
 	_, err := v50RunJSON(`{"items":["abcd"]}`, rules)
 	v50WantErr(t, err, "tag too long")
 	_, err = v50RunJSON(`{"items":["a","b","c"]}`, rules)
-	v50WantErr(t, err, "the field 'items' should be or lower than 2")
+	v50WantErr(t, err, "the field 'items' should have at most 2 items")
 }
 
 func v50UniqueRule() mv.Rules {

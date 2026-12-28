@@ -5,6 +5,60 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to incremental patch versioning (`v0.0.x`).
 
+## [v0.0.54] - 2026-12-28
+
+**BREAKING: some input that v0.0.53 accepts is rejected, and default limit messages have new wording.** Your code still compiles, unless it uses an unkeyed `ListRules` literal, but the differences only show at runtime. The migration guide lists what to check.
+
+### Changed
+
+- **`RequiredIf` is checked for each field.** When several fields shared one dependency, filling any one of them satisfied all of them. Now each of them must be filled when the dependency is present and not null. The error lists only the missing fields, sorted and without duplicates. `RequiredWithout` is unchanged: one filled field is enough for the group.
+- **A nullable list no longer allows null items.** `List(Int().WithMin(5)).Nullable()` accepted `[null]`, which bound to `[0]`. The same happened with `RequiredIf` and `RequiredWithout` on the list, and with `ListOfObject`. `null` items now fail with code `required`, also in a list with a `Default(...)`, where the code was `invalid_rule`. `List(Any())` still accepts them.
+- **`Regex` needs a text rule.** A regex replaced the type check, so `Int().Regex("^[a-z]+$")` accepted `"abc"` and rejected numbers. A regex on any type but `Str()` now returns an `invalid_rule` error. Rules with only `RegexString` work as before.
+- **`ValidateValue` checks inside objects.** With `NestedObject` and `ListOfObject` it only checked that the value was an object or a list. It now applies the inner rules, strict mode and manipulators, and returns only the declared keys, like `RunValidate`.
+- **Limit messages are readable.** `should be or lower than 3` is now `should have at most 3 characters`, `should have at most 3 items` or `should be at most 3`; the minimum uses `at least`.
+- **Float rules name their type.** A wrong value for `Float64()` in JSON or a form said `should be 'int'` (`should be integer` in a list); it now says `float64`. `${expected_type}` changes in the same way.
+- **`List(elem.Default(v))` sets the default of the elements.** `null` items become `v`. For every type except dates they stayed `null`. A missing list is now `null` instead of an `invalid_rule` error. If `v` is a list itself, it is still the default of the whole list.
+- **An empty list of objects stays `[]`.** `RunValidate` returned a nil slice for it, which became `null` in JSON.
+
+### Fixed
+
+- `List(elem.Nullable())` with a `Default(...)` on the list rejected `null` items with `invalid_rule`.
+- A `Default(...)` of `NestedObject` or `ListOfObject` that breaks the inner rules returns `invalid_rule`, not a data error such as `too_short`.
+- `ListOfObject` and `List(NestedObject(...))` accept typed Go items such as structs and `map[string]string`, like `NestedObject`. An item that is not an object is reported as `is not valid object` instead of `should be 'invalid'`.
+
+### Added
+
+- `ListRules.NullableItems` allows null items in a primitive list. `List(elem.Nullable())` sets it.
+
+### Migration guide
+
+| You use | What to do |
+|---|---|
+| Two or more fields with the same `RequiredIf` dependency | See below |
+| `List(elem).Nullable()` with clients that send `null` items | Use `List(elem.Nullable())` and bind to pointers, such as `[]*int` |
+| `Rules{Null: true, List: ...}` with `null` items | Set `ListRules{NullableItems: true}` |
+| `ListOfObject(...).Nullable()` with `null` items | Clients must leave these items out |
+| `Int().Regex(...)`, `Rules{Type: reflect.Int, RegexString: ...}` or similar | Use `Str().Regex(...)` for text; use `WithMin`/`WithMax` or an enum for numbers |
+| `ValidateValue` with an object rule | Declare every key you read from the result |
+| Code or tests that compare default messages | Update the text, or better, compare `CodeOf(err)` |
+
+`RequiredIf` example:
+
+```go
+rules := map_validator.BuildRoles().
+    SetRule("card", map_validator.Str().Nullable()).
+    SetRule("cvv", map_validator.Str().WithRequiredIf("card")).
+    SetRule("expiry", map_validator.Str().WithRequiredIf("card")).
+    Done()
+// payload: {"card": "visa", "cvv": "123"}
+// before: accepted, expiry silently missing
+// after:  if field 'card' is filled you need to put value in [expiry] field also
+```
+
+- If every field is needed, keep the rules and make sure clients send all of them.
+- If a field is optional, replace its `WithRequiredIf(...)` with `Nullable()`, or give it a `Default(v)`. A default fills only its own field; it used to satisfy the whole group.
+- If you relied on "at least one of these", no rule does that for a filled dependency. Make the fields `Nullable()` and check them in your handler after `Bind()`.
+
 ## [v0.0.53] - 2026-12-28
 
 ### Added

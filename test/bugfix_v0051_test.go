@@ -213,13 +213,16 @@ func TestV0051_Form_NonFiniteTextRejected(t *testing.T) {
 		"int min":        mv.Int().WithMin(1),
 		"int64":          mv.Int64(),
 		"uint8":          {Type: reflect.Uint8},
-		"regex":          mv.Float64().Regex(".*"),
 	}
 	for name, rule := range rules {
+		kind := "int"
+		if rule.Type == reflect.Float32 || rule.Type == reflect.Float64 {
+			kind = rule.Type.String()
+		}
 		for _, text := range texts {
 			if _, err := v51Form(rule, text); err == nil {
 				t.Errorf("%s: %.12q must be rejected", name, text)
-			} else if want := "the field 'n' should be 'int'"; err.Error() != want {
+			} else if want := "the field 'n' should be '" + kind + "'"; err.Error() != want {
 				t.Errorf("%s: %.12q error = %q, want %q", name, text, err, want)
 			}
 		}
@@ -260,8 +263,8 @@ func TestV0051_Form_OtherValuesUnchanged(t *testing.T) {
 }
 
 func TestV0051_Map_NaNFailsBounds(t *testing.T) {
-	const minErr = "the field 'n' should be or greater than 1"
-	const maxErr = "the field 'n' should be or lower than 2"
+	const minErr = "the field 'n' should be at least 1"
+	const maxErr = "the field 'n' should be at most 2"
 	type named float64
 	nan := math.NaN()
 	msg := mv.CustomMsg{

@@ -69,7 +69,7 @@ func TestWithRequiredIf(t *testing.T) {
 		{"dependency null", map[string]interface{}{"phone": nil}, ""},
 		{"only the field filled", map[string]interface{}{"sms_code": "1234"}, ""},
 		{"earlier chain calls are kept", map[string]interface{}{"phone": "0812", "sms_code": "12"},
-			"the field 'sms_code' should be or greater than 4"},
+			"the field 'sms_code' should have at least 4 characters"},
 	})
 }
 
@@ -103,7 +103,7 @@ func TestWithRequiredWithout(t *testing.T) {
 		{"dependency filled, field missing", map[string]interface{}{"email": "a@b.co"}, ""},
 		{"both filled", map[string]interface{}{"email": "a@b.co", "phone": "0812"}, ""},
 		{"earlier chain calls are kept", map[string]interface{}{"phone": "08"},
-			"the field 'phone' should be or greater than 4"},
+			"the field 'phone' should have at least 4 characters"},
 	})
 }
 
@@ -195,9 +195,9 @@ func TestValidateValue(t *testing.T) {
 		{name: "wrong type", data: "17", rule: mv.Int(), from: mv.FromMapString,
 			wantErr: "should be 'int'", wantErrF: "the field 'age' should be 'int'"},
 		{name: "below min", data: 16, rule: mv.Int().WithMin(17), from: mv.FromMapString,
-			wantErr: "should be or greater than 17", wantErrF: "the field 'age' should be or greater than 17"},
+			wantErr: "should be at least 17", wantErrF: "the field 'age' should be at least 17"},
 		{name: "above max", data: 18, rule: mv.Int().WithMax(17), from: mv.FromMapString,
-			wantErr: "should be or lower than 17", wantErrF: "the field 'age' should be or lower than 17"},
+			wantErr: "should be at most 17", wantErrF: "the field 'age' should be at most 17"},
 		{name: "invalid email", data: "a@b", rule: mv.Email(), from: mv.FromMapString,
 			wantErr: "is not valid email", wantErrF: "the field 'age' is not valid email"},
 	}

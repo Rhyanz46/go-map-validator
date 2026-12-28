@@ -9,6 +9,16 @@ Simple, declarative validation for Go maps and HTTP payloads with nested and lis
 
 Examples: see the test suite: https://github.com/Rhyanz46/go-map-validator/tree/main/test
 
+## What's new in v0.0.54
+
+**Breaking: v0.0.54 rejects some input that v0.0.53 accepts, and default limit messages have new wording.** Check these points before upgrading. [CHANGELOG.md](CHANGELOG.md) has a migration guide.
+
+- **`RequiredIf`**: when several fields name the same dependency, all of them are required, not just one.
+- **`null` list items**: `List(Int()).Nullable()` accepts a missing list but no longer `[null]`. Use `List(Int().Nullable())` to allow both.
+- **`Regex` on numbers or booleans**: `Int().Regex(...)` returns an error. Use `Str().Regex(...)`.
+- **`ValidateValue`**: objects are checked inside, and undeclared keys are removed.
+- **Messages**: `should be or lower than 3` is now `should have at most 3 characters` (or `items`), or `should be at most 3` for numbers. To react to errors in code, use [error codes](#error-codes).
+
 ## What's new in v0.0.50
 
 **Breaking: v0.0.50 rejects some input that v0.0.49 accepts.** No exported API changes, so your code still compiles, but check these five points before upgrading:
@@ -239,7 +249,7 @@ if errors.As(err, &ve) {
 ```
 
 - **Paths** look like `address.city`, `items[2].name` and `tags[1]`. A key that is empty or contains a dot, bracket, quote, backslash, space or control character is quoted: `["x.y"]`.
-- **One error per field or list element**, not one per broken constraint. A conditional rule (`RequiredIf`, `RequiredWithout`) reports one error per dependency, on the first field that could satisfy it, so a path can appear twice.
+- **One error per field or list element**, not one per broken constraint. A conditional rule (`RequiredIf`, `RequiredWithout`) reports one error per dependency, so a path can appear twice. `RequiredIf` puts it on the first missing field, `RequiredWithout` on the first field that could satisfy it.
 - **The limit** is the last argument; zero or less means `DefaultMaxErrors` (100). `ve.Truncated` is true when there were more errors.
 - **Manipulators and `UniqueFrom` are skipped** once a value fails validation, so fixing those errors can bring up new ones. `ListRules.Unique` is skipped only for a list that has an invalid element.
 - **`err.Error()`** is the message of the first error, the same text `RunValidate` returns. `errors.Is` and `errors.As` look at every collected error.
@@ -378,6 +388,8 @@ SetRule("settings", map_validator.Any().Nullable())   // optional, any value
 
 `Any()` short-circuits all type/format/range checks. The value (map, array, primitive, or null when `Nullable()`) is preserved as-is for `Bind()`. Pair with `.Nullable()` if the field is optional; otherwise the field is required.
 
+`List(elem).Nullable()` makes the list itself optional; `null` items are still rejected. To allow them too, use `List(elem.Nullable())` and bind to pointers, such as `[]*int`.
+
 Use `List(Any())` when the field must be a list but its elements can be anything, including `null` and mixed types. Limits chained after `List(...)` apply to the item count:
 
 ```go
@@ -449,6 +461,13 @@ rules := map_validator.BuildRoles().
     Done()
 ```
 
+When several fields name the same dependency, the two rules differ:
+
+- `RequiredIf`: when the dependency is filled, **every** field that names it must be filled. The error lists the missing fields.
+- `RequiredWithout`: when the dependency is absent, **one** filled field is enough for the whole group.
+
+A field with a default (`IfNull` / `.Default(v)`) counts as filled, but a default on the dependency itself does not trigger the requirement.
+
 Dependency fields don't need their own `Rules` entry — the conditional check runs against the payload itself, so an undeclared dependency still triggers the requirement when it is absent (`RequiredWithout`) or filled (`RequiredIf`). The exception is `LoadFormHttp`, which only reads declared keys: give the dependency its own rule there, e.g. `Any().Nullable()`.
 
 ## Custom Messages
@@ -459,7 +478,7 @@ Supported fields in `CustomMsg`:
 Message variables:
 
 - `${field}`: nama field yang divalidasi (key pada rules).
-- `${expected_type}`: tipe yang diharapkan (hasil `reflect.Kind.String()` dari rules). Untuk nilai JSON/form yang bukan angka, semua rule angka tampil sebagai `int`.
+- `${expected_type}`: tipe yang diharapkan (hasil `reflect.Kind.String()` dari rules). Untuk nilai JSON/form yang bukan angka, semua rule bilangan bulat tampil sebagai `int`, dan rule float tampil dengan tipenya sendiri (`float64` / `float32`).
 - `${actual_type}`: tipe aktual dari nilai yang diterima.
 - `${actual_length}`: panjang aktual (string: jumlah rune; angka: nilai numerik yang dibandingkan, pecahan dipotong; slice: jumlah elemen).
 - `${expected_min_length}`: nilai/ukuran minimum yang diharapkan (`Min`).
