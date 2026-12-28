@@ -712,7 +712,12 @@ rules := map_validator.BuildRoles().
 
 ## Changelog Highlights
 
-### v0.0.55 (current)
+### v0.0.56 (current)
+
+- `ValidateJSON` and `ValidateJSONAll` take extensions as optional last arguments: `ValidateJSON[Order](r, rules, extension)`
+- `LoadJsonHttp` treats a nil request body as empty instead of panicking
+
+### v0.0.55
 
 - Added `.Check(func(value interface{}) error)` for your own rules.
 - Added `File()`, `.WithMaxFileSize(bytes)`, `.WithFileTypes(types...)` and the codes `file_too_large` and `file_type_not_allowed`.

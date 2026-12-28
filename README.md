@@ -9,6 +9,11 @@ Simple, declarative validation for Go maps and HTTP payloads with nested and lis
 
 Examples: see the test suite: https://github.com/Rhyanz46/go-map-validator/tree/main/test
 
+## What's new in v0.0.56
+
+- `ValidateJSON` and `ValidateJSONAll` take extensions as optional last arguments: `ValidateJSON[Order](r, rules, extension)`.
+- `LoadJsonHttp` no longer panics on a nil request body; it treats it as empty.
+
 ## What's new in v0.0.55
 
 - **Your own rules**: `Str().Check(func(v interface{}) error { ... })`. See [Custom Checks](#custom-checks).
