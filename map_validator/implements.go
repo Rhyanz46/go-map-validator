@@ -101,7 +101,11 @@ func (state *dataState) LoadJsonHttp(r *http.Request) (*finalOperation, error) {
 		}
 	}
 	var mapData map[string]interface{}
-	decoder := json.NewDecoder(r.Body)
+	var body io.Reader = http.NoBody
+	if r.Body != nil { // servers always set it, but tests and middleware may not
+		body = r.Body
+	}
+	decoder := json.NewDecoder(body)
 	// UseNumber keeps integer literals beyond float64's exact range intact;
 	// normalizeJSONNumbers then restores plain Go types.
 	decoder.UseNumber()
@@ -112,7 +116,7 @@ func (state *dataState) LoadJsonHttp(r *http.Request) (*finalOperation, error) {
 		} else {
 			return nil, ErrInvalidJsonFormat
 		}
-	} else if hasTrailingData(io.MultiReader(decoder.Buffered(), r.Body)) {
+	} else if hasTrailingData(io.MultiReader(decoder.Buffered(), body)) {
 		// the body must hold exactly one JSON value; only whitespace may follow
 		return nil, ErrInvalidJsonFormat
 	}

@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to incremental patch versioning (`v0.0.x`).
 
+## [Unreleased]
+
+### Fixed
+
+- `LoadJsonHttp` treats a nil `r.Body` as an empty body instead of panicking. Go servers always set the body, so this only affected requests made with `http.NewRequest(method, url, nil)`, for example in tests, and middleware that sets the body to nil.
+
 ## [v0.0.55] - 2026-12-28
 
 ### Added
